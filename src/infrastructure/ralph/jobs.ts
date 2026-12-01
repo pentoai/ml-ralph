@@ -271,6 +271,10 @@ export async function runJobCommand(
     stderr: `${stderr}\n`,
   });
   if (args[0] !== "start" || args.length < 2) return fail(USAGE);
+  // Help is not a command to run as a job
+  if (args[1] === "--help" || args[1] === "-h") {
+    return { code: 0, stdout: `${USAGE}\n`, stderr: "" };
+  }
   const parsed = parseJobArgs(args.slice(1));
   if ("error" in parsed) return fail(parsed.error);
   const { cmd, estMinutes, hypothesisId, gpus } = parsed;

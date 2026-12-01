@@ -374,6 +374,13 @@ describe("refusal", () => {
     await setup();
     expect((await runEvalCommand([], { cwd: dir })).code).toBe(2);
     expect((await runEvalCommand(["a", "b"], { cwd: dir })).code).toBe(2);
+    expect((await runEvalCommand(["--seed"], { cwd: dir })).code).toBe(2);
+    // Help prints the usage and spends nothing: no evaluator call, no slot, no eval
+    for (const flag of ["--help", "-h"]) {
+      const help = await runEvalCommand([flag], { cwd: dir });
+      expect(help.code).toBe(0);
+      expect(help.stdout).toContain("Usage: ml-ralph eval <path>");
+    }
     expect(await calls()).toEqual([]);
   });
 });

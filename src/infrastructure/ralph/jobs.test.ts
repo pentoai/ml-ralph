@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -70,6 +71,16 @@ describe("job start lifecycle", () => {
 
   test("rejects a missing command", async () => {
     expect((await runJobCommand(["start"], { cwd: dir })).code).toBe(1);
+  });
+
+  test("--help prints the usage and starts no job", async () => {
+    for (const flag of ["--help", "-h"]) {
+      const result = await runJobCommand(["start", flag], { cwd: dir });
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain("Usage: ml-ralph job start");
+    }
+    expect(await readActiveJobs(dir)).toEqual([]);
+    expect(existsSync(join(dir, ".ml-ralph/runs/logs"))).toBe(false);
   });
 });
 
