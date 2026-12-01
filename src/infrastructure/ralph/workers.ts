@@ -100,14 +100,26 @@ export interface Worktree {
   env: Record<string, string>;
 }
 
-/** Whether `projectPath` is a git repository with at least one commit, which a worktree is made from */
+/**
+ * Whether `projectPath` can host worker worktrees: a git repository with at
+ * least one commit, and no tracked file under .ml-ralph/. A worker's
+ * .ml-ralph/ is a directory of links to the project's state, so a tracked
+ * file there shows up in the worker's checkout as changed or deleted, and the
+ * agent's next `git add -A` commits links in place of the state (and deletes
+ * the locked eval files from the branch).
+ */
 export async function checkWorktreeSupport(
   projectPath: string,
 ): Promise<string | null> {
   const head = await runGit(projectPath, ["rev-parse", "--verify", "HEAD"]);
-  return head.code === 0
-    ? null
-    : "--workers needs a git repository with at least one commit: each worker runs in a git worktree";
+  if (head.code !== 0) {
+    return "--workers needs a git repository with at least one commit: each worker runs in a git worktree";
+  }
+  const tracked = await runGit(projectPath, ["ls-files", "--", ".ml-ralph"]);
+  if (tracked.code === 0 && tracked.out.trim() !== "") {
+    return "--workers needs .ml-ralph/ untracked: it is the runner's state, and a worker's commits would replace it with links. Run `git rm -r --cached .ml-ralph && echo .ml-ralph/ >> .gitignore` and commit, then start again";
+  }
+  return null;
 }
 
 /**

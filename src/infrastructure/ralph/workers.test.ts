@@ -131,6 +131,17 @@ describe("git worktrees", () => {
     }
   });
 
+  test("a project that tracks .ml-ralph/ cannot host worktrees, and is told how to untrack it", async () => {
+    await git(dir, "add", "-f", ".ml-ralph/RALPH.md");
+    await git(dir, "commit", "-q", "-m", "track state");
+    const refusal = await checkWorktreeSupport(dir);
+    expect(refusal).toContain(".ml-ralph/ untracked");
+    expect(refusal).toContain("git rm -r --cached .ml-ralph");
+    await git(dir, "rm", "-r", "-q", "--cached", ".ml-ralph");
+    await git(dir, "commit", "-q", "-m", "untrack state");
+    expect(await checkWorktreeSupport(dir)).toBeNull();
+  });
+
   test("a worktree holds the tracked code, links the state and the data, and has its own conclusions", async () => {
     const wt = await createWorktree(dir, 1, {
       runId: "abcdef0123",
