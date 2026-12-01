@@ -359,10 +359,11 @@ interface ProjectConfig {
   name: string;
   createdAt: string;
 
-  // W&B
-  wandb: {
+  // Experiment tracking: training curves go to a local Trackio database by default, or to W&B
+  tracking: {
+    backend: "trackio" | "wandb";
     project: string;
-    entity?: string; // Team/user name
+    entity?: string; // W&B team or user name
   };
 
   // Agent behavior
@@ -404,7 +405,8 @@ interface ProjectConfig {
 {
   "name": "my-ml-project",
   "createdAt": "2026-01-26T10:00:00Z",
-  "wandb": {
+  "tracking": {
+    "backend": "trackio",
     "project": "my-ml-project"
   },
   "agent": {
@@ -598,7 +600,7 @@ A hypothesis is rejected unless `id`, `claim`, `expected_delta`, `rubrics` (at l
 | `result_verification` | `result`, `verification_attempts` (each with `check`, `method`, `finding`), `conclusion` |
 | `success_verified` | `criteria_met`, `verification_checks`, `attempts_to_break` (string[]); optional `conclusion` |
 | `hypothesis` | `id`, `claim`, `expected_delta`, `rubrics`, `kill_criterion` |
-| `experiment` | `hypothesis_id`, `metrics` (name to number), `observations`; optional `name`, `eval_id`, `wandb_run_id`, `wandb_url`, `config`, `surprises` |
+| `experiment` | `hypothesis_id`, `metrics` (name to number), `observations`; optional `name`, `eval_id`, `tracking_run`, `wandb_run_id`, `wandb_url`, `config`, `surprises` |
 | `learning` | `insight`, `source` |
 | `decision` | `hypothesis_id`, `action` (`keep`, `reject`, `iterate`, `pivot`), `reason`; optional `next_step` |
 | `strategic_retreat` | `trigger`, `action`, `focus` |

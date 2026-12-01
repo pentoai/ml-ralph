@@ -125,6 +125,7 @@ export const LOG_EVENT_SCHEMAS: Record<string, LogEventSchema> = {
       observations: str,
       name: optional(str),
       eval_id: optional(str),
+      tracking_run: optional(str),
       wandb_run_id: optional(str),
       wandb_url: optional(str),
       config: optional({ spec: { kind: "object", fields: {} } }),

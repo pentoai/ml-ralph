@@ -55,6 +55,9 @@ describe("initRalph", () => {
 
     const config = await Bun.file(`${dir}/.ml-ralph/config.json`).json();
     expect(config.name).toBe("demo");
+    // Training curves go to a local tracker unless the user picks W&B
+    expect(config.tracking).toEqual({ backend: "trackio", project: "demo" });
+    expect(config.wandb).toBeUndefined();
     const prd = await Bun.file(`${dir}/.ml-ralph/prd.json`).json();
     expect(prd.project).toBe("demo");
   });

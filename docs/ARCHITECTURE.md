@@ -109,7 +109,7 @@ The manual (`control/manual.ts`, also `ml-ralph manual`) is the operator's docum
 | `runs/active.json`  | `init`, then `ml-ralph job start`         | `listJobs` (`ml-ralph job list`, MCP `jobs`, the TUI)         |
 | `chat/`             | `init` creates the directory              | nothing yet                                                   |
 
-The agent records learnings, research and experiments as events in `log.jsonl`; there are no separate files for them. Experiment events can carry `wandb_run_id` and `wandb_url`; there is no W&B API client.
+The agent records learnings, research and experiments as events in `log.jsonl`; there are no separate files for them. Experiment events can carry `tracking_run` (the run name in the tracker that holds the curves: a local Trackio database by default, or W&B when `config.json` sets `tracking.backend` to `wandb`) and, for W&B, `wandb_run_id` and `wandb_url`; ml-ralph itself reads neither tracker.
 
 Training jobs are written to `runs/active.json` by `ml-ralph job start` and removed when they exit. `ml-ralph job list|stop|tail`, the MCP tools `jobs`, `stop_job` and `tail_job`, and the TUI's `t` and `w` keys act on that file.
 

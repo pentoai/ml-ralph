@@ -58,7 +58,8 @@ Project configuration. Created on `ml-ralph init`.
 {
   "name": "my-ml-project",
   "createdAt": "2026-01-26T10:00:00Z",
-  "wandb": {
+  "tracking": {
+    "backend": "trackio",
     "project": "my-ml-project"
   },
   "agent": {
