@@ -22,6 +22,7 @@ import {
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import * as z from "zod";
 import pkg from "../../../package.json" with { type: "json" };
+import { buildBoard } from "../control/board.ts";
 import { MANUAL, PROMPTS } from "../control/manual.ts";
 import {
   approve,
@@ -40,6 +41,8 @@ import {
   stopRun,
   tailJob,
 } from "../control/ops.ts";
+import { takeSnapshot } from "../control/snapshot.ts";
+import { refreshSubmissions, submitIncumbent } from "../control/submit.ts";
 
 const INSTRUCTIONS = `ml-ralph runs an autonomous ML research loop in the background and verifies its results itself (locked eval, independent verifier, sealed holdout). You are the operator, not the researcher.
 
@@ -71,6 +74,11 @@ const count = (description: string) =>
   z.number().int().min(1).optional().describe(description);
 
 class ToolError extends Error {}
+
+const absolute = (path: string, field: string) => {
+  if (!isAbsolute(path)) throw new ToolError(`${field} must be absolute paths`);
+  return resolve(path);
+};
 
 /** An operation's `{ok: false, error}` becomes a tool error; anything else is the result */
 const unwrap = (result: unknown) => {
@@ -231,6 +239,77 @@ export const TOOLS: ToolDef[] = [
     readOnly: true,
     run: async (project, args) =>
       unwrap(await tailJob(project, args.job_id, args.lines ?? 50)),
+  }),
+  tool({
+    name: "snapshot",
+    title: "Snapshot",
+    description:
+      "Everything the board shows about the run in one JSON document: status, every runner-scored eval and promotion, the whole research log, GPU jobs and Kaggle submissions. With `out`, written to that file instead of returned.",
+    input: {
+      out: z
+        .string()
+        .optional()
+        .describe("Absolute path of a JSON file to write it to"),
+    },
+    run: async (project, args) => {
+      const result = unwrap(await takeSnapshot(project)) as {
+        snapshot: unknown;
+      };
+      if (!args.out) return result.snapshot;
+      const path = absolute(args.out, "out");
+      await Bun.write(path, `${JSON.stringify(result.snapshot, null, 2)}\n`);
+      return { path };
+    },
+  }),
+  tool({
+    name: "board",
+    title: "Build board",
+    description:
+      "Write one static HTML page with a tab per run: the incumbent over time with every runner eval and the Kaggle public scores, every tested idea, the submissions, and one lane per worker. Sources are snapshot files (from `snapshot`) or project directories; default: this project.",
+    input: {
+      out: z
+        .string()
+        .min(1)
+        .describe("Absolute path of the HTML file to write"),
+      sources: z
+        .array(z.string())
+        .optional()
+        .describe("Absolute paths of snapshot files or project directories"),
+    },
+    run: async (project, args) =>
+      unwrap(
+        await buildBoard(
+          (args.sources ?? [project]).map((s) => absolute(s, "sources")),
+          absolute(args.out, "out"),
+        ),
+      ),
+  }),
+  tool({
+    name: "submit",
+    title: "Submit to Kaggle",
+    description:
+      "Build the incumbent's submission at its commit (the build command writes $ML_RALPH_SUBMISSION), send it to Kaggle and record the scores outside the project, where the research agent cannot see them. competition and build are remembered after the first call. refresh: only fetch the scores of pending submissions. Kaggle limits submissions per day: ask the user before calling this.",
+    input: {
+      competition: z.string().optional().describe("Kaggle competition slug"),
+      build: z
+        .string()
+        .optional()
+        .describe("Shell command, run in a checkout of the incumbent's commit"),
+      message: z.string().optional(),
+      dry_run: z.boolean().optional().describe("Build the file, send nothing"),
+      refresh: z.boolean().optional(),
+    },
+    run: async (project, args) =>
+      args.refresh
+        ? unwrap(await refreshSubmissions(project))
+        : unwrap(
+            await submitIncumbent(project, {
+              ...(args.competition ? { competition: args.competition } : {}),
+              ...(args.build ? { build: args.build } : {}),
+              ...(args.message ? { message: args.message } : {}),
+              dryRun: args.dry_run === true,
+            }),
+          ),
   }),
   tool({
     name: "resolve_contract_change",

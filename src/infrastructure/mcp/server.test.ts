@@ -145,6 +145,40 @@ describe("MCP tools", () => {
     expect(outcome).toBe(true);
   });
 
+  test("snapshot, board and submit work on the project; paths must be absolute", async () => {
+    await callTool("init", { name: "demo" });
+    const snap = await callTool("snapshot");
+    expect(snap.isError).toBe(false);
+    expect(JSON.parse(snap.text).name).toBe("demo");
+
+    const file = join(other, "snap.json");
+    const written = await callTool("snapshot", { out: file });
+    expect(JSON.parse(written.text)).toEqual({ path: file });
+
+    const out = join(other, "board.html");
+    const board = await callTool("board", { out, sources: [file, project] });
+    expect(JSON.parse(board.text)).toMatchObject({
+      path: out,
+      runs: ["demo", "demo"],
+    });
+    expect(await Bun.file(out).text()).toContain("ml-ralph board");
+    expect((await callTool("board", { out })).isError).toBe(false);
+    const relative = await callTool("board", { out: "board.html" });
+    expect(relative.isError).toBe(true);
+    expect(relative.text).toContain("absolute");
+
+    const refresh = await callTool("submit", { refresh: true });
+    expect(JSON.parse(refresh.text)).toMatchObject({ updated: 0 });
+    const submit = await callTool("submit", {
+      competition: "c",
+      build: "true",
+      message: "m",
+      dry_run: true,
+    });
+    expect(submit.isError).toBe(true);
+    expect(submit.text).toContain("no incumbent");
+  });
+
   test("control tools are refused inside a run's agent session; reading still works", async () => {
     await callTool("init");
     process.env[ITERATION_ENV] = "3";
@@ -156,6 +190,8 @@ describe("MCP tools", () => {
       ["set_holdout", { holdout_path: "/tmp" }],
       ["resolve_contract_change", { decision: "relock" }],
       ["stop_job", { job_id: "job_1" }],
+      ["snapshot", {}],
+      ["submit", { refresh: true }],
     ] as const) {
       const result = await callTool(name, args);
       expect(result.isError).toBe(true);

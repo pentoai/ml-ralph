@@ -1,12 +1,19 @@
 /**
  * The control commands of the CLI: status, start, stop, hint, results,
- * events, logs, report, approve, holdout, contract, job list|stop|tail, manual.
+ * events, logs, report, approve, holdout, contract, job list|stop|tail, manual
+ * (snapshot, board and submit are in cli-tracking.ts).
  * Each is a thin text (or --json) rendering of an operation in ops.ts.
  */
 
 import { resolve } from "node:path";
 import { formatBudget } from "../ralph/budget.ts";
 import { findProjectDir } from "../ralph/log-command.ts";
+import { type CliResult, fail, json, ok } from "./cli-result.ts";
+import {
+  runTrackingCommand,
+  TRACKING_COMMANDS,
+  TRACKING_HELP,
+} from "./cli-tracking.ts";
 import { MANUAL } from "./manual.ts";
 import {
   approve,
@@ -35,12 +42,6 @@ import {
 } from "./run-store.ts";
 import type { OpResult } from "./setup.ts";
 
-export interface CliResult {
-  code: number;
-  stdout: string;
-  stderr: string;
-}
-
 export const CONTROL_COMMANDS = [
   "status",
   "start",
@@ -54,19 +55,9 @@ export const CONTROL_COMMANDS = [
   "holdout",
   "contract",
   "manual",
+  ...TRACKING_COMMANDS,
 ] as const;
 
-const ok = (stdout: string): CliResult => ({
-  code: 0,
-  stdout: stdout.endsWith("\n") ? stdout : `${stdout}\n`,
-  stderr: "",
-});
-const fail = (stderr: string, code = 1): CliResult => ({
-  code,
-  stdout: "",
-  stderr: stderr.endsWith("\n") ? stderr : `${stderr}\n`,
-});
-const json = (value: unknown) => ok(JSON.stringify(value, null, 2));
 const fromOp = (result: OpResult, message: string): CliResult =>
   result.ok ? ok(message) : fail(result.error);
 
@@ -242,9 +233,17 @@ export async function runControlCommand(
     "--sandbox",
     "-n",
     "--type",
+    "--out",
+    "--competition",
+    "--build",
+    "--message",
   ]);
   if (flags.has("--help") || flags.has("-h")) {
-    return ok(HELP[command] ?? `Usage: ml-ralph ${command} [--project <path>]`);
+    return ok(
+      HELP[command] ??
+        TRACKING_HELP[command] ??
+        `Usage: ml-ralph ${command} [--project <path>]`,
+    );
   }
   const project = await resolveProject(flags, cwd);
   const asJson = flags.has("--json");
@@ -415,6 +414,9 @@ export async function runControlCommand(
     }
 
     default:
-      return fail(`unknown command: ${command}`);
+      return (
+        (await runTrackingCommand(command, { flags, rest, project, cwd })) ??
+        fail(`unknown command: ${command}`)
+      );
   }
 }

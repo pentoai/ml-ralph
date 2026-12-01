@@ -46,6 +46,35 @@ function pidAlive(pid: number): boolean {
   }
 }
 
+/** Every record in the ledger, in no particular order; torn or foreign files are skipped */
+export async function readGpuJobs(projectDir: string): Promise<GpuJobRecord[]> {
+  let names: string[];
+  try {
+    names = await readdir(join(projectDir, LEDGER_DIR));
+  } catch {
+    return [];
+  }
+  const records: GpuJobRecord[] = [];
+  for (const name of names) {
+    if (!name.endsWith(".json")) continue;
+    try {
+      const r = (await Bun.file(
+        join(projectDir, LEDGER_DIR, name),
+      ).json()) as GpuJobRecord | null;
+      if (
+        typeof r?.job_id === "string" &&
+        typeof r.gpus === "number" &&
+        typeof r.started_at === "number"
+      ) {
+        records.push(r);
+      }
+    } catch {
+      // A torn or foreign file is not a record
+    }
+  }
+  return records;
+}
+
 /**
  * GPU-hours of `runId`: gpus × runtime over its finished and running jobs.
  * A record with no end time counts up to now while its process is alive and up
@@ -58,25 +87,11 @@ export async function readGpuHours(
   alive: (pid: number) => boolean = pidAlive,
 ): Promise<number> {
   if (!runId) return 0;
-  let names: string[];
-  try {
-    names = await readdir(join(projectDir, LEDGER_DIR));
-  } catch {
-    return 0;
-  }
   let hours = 0;
-  for (const name of names) {
-    if (!name.endsWith(".json")) continue;
-    try {
-      const r = (await Bun.file(
-        join(projectDir, LEDGER_DIR, name),
-      ).json()) as GpuJobRecord;
-      if (r.run_id !== runId) continue;
-      const end = r.ended_at ?? (alive(r.pid) ? now : r.last_seen);
-      hours += (r.gpus * Math.max(0, end - r.started_at)) / MS_PER_HOUR;
-    } catch {
-      // A torn or foreign file is not a record
-    }
+  for (const r of await readGpuJobs(projectDir)) {
+    if (r.run_id !== runId) continue;
+    const end = r.ended_at ?? (alive(r.pid) ? now : r.last_seen);
+    hours += (r.gpus * Math.max(0, end - r.started_at)) / MS_PER_HOUR;
   }
   return hours;
 }
