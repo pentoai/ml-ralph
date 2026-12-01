@@ -384,7 +384,13 @@ export async function runEvalCommand(
   options: EvalCommandOptions = {},
 ): Promise<EvalCommandResult> {
   const [candidateArg, ...extra] = args;
-  if (!candidateArg || extra.length > 0) return fail(USAGE, 2);
+  // Help is not a candidate: it must never claim an experiment slot or run the evaluator
+  if (candidateArg === "--help" || candidateArg === "-h") {
+    return { code: 0, stdout: `${USAGE}\n`, stderr: "" };
+  }
+  if (!candidateArg || extra.length > 0 || candidateArg.startsWith("-")) {
+    return fail(USAGE, 2);
+  }
 
   const cwd = resolve(options.cwd ?? process.cwd());
   const located = await locateProject(cwd);
