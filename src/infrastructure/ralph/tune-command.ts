@@ -41,7 +41,7 @@ type Sampler = (typeof SAMPLERS)[number];
 type Params = Record<string, TuneValue>;
 const MAX_REASON_CHARS = 300;
 
-export const OPTUNA_INSTALL_HINT =
+const OPTUNA_INSTALL_HINT =
   "ml-ralph tune needs Python with Optuna: install it with `pip install optuna` (and `pip install cmaes` for --sampler cmaes).";
 
 /** The optimizer behind tune: Optuna in production, a stub in tests */
@@ -53,7 +53,7 @@ export interface TuneOptimizer {
   close(): Promise<void>;
 }
 
-export interface StartOptimizerOptions {
+interface StartOptimizerOptions {
   python: string;
   space: TuneSpace;
   sampler: Sampler;

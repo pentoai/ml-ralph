@@ -23,7 +23,7 @@ export interface EvalLock {
   };
 }
 
-export type EvalFileName = keyof EvalLock["files"];
+type EvalFileName = keyof EvalLock["files"];
 
 /** A locked file whose current content no longer matches the locked hash */
 export interface EvalChange {

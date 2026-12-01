@@ -2,7 +2,7 @@
  * Eval contract validation - schema for .ml-ralph/eval/contract.json
  */
 
-import type { ValidationError } from "./prd.ts";
+import type { ValidationError } from "./validation-error.ts";
 
 export type EvalDirection = "max" | "min";
 

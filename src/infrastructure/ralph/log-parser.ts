@@ -15,7 +15,7 @@ import type {
   ResearchEvent,
 } from "./templates.ts";
 
-export interface HypothesisWithStatus {
+interface HypothesisWithStatus {
   id: string;
   hypothesis: string;
   expected?: string;
@@ -27,7 +27,7 @@ export interface HypothesisWithStatus {
   createdAt: string;
 }
 
-export interface PrdChange {
+interface PrdChange {
   ts: string;
   field: string;
   change: string;
@@ -109,7 +109,7 @@ export async function readPrdFile(projectPath: string): Promise<PRD | null> {
 /**
  * Kanban types for the working plan
  */
-export interface KanbanTask {
+interface KanbanTask {
   id: string;
   title: string;
   why: string;
@@ -119,12 +119,12 @@ export interface KanbanTask {
   notes?: string;
 }
 
-export interface CompletedTask extends KanbanTask {
+interface CompletedTask extends KanbanTask {
   outcome: string;
   completed_at: string;
 }
 
-export interface AbandonedTask extends KanbanTask {
+interface AbandonedTask extends KanbanTask {
   reason: string;
   abandoned_at: string;
 }
@@ -264,50 +264,5 @@ export function aggregateEvents(events: RalphEvent[]): LogSummary {
     currentPhase,
     phases,
     latestStatus,
-  };
-}
-
-/**
- * Watch the log file for changes and call callback
- */
-export function watchLogFile(
-  projectPath: string,
-  callback: (summary: LogSummary) => void,
-): () => void {
-  const logPath = `${projectPath}/.ml-ralph/log.jsonl`;
-  const watcher: ReturnType<typeof Bun.file.prototype.watch> | null = null;
-
-  const refresh = async () => {
-    const events = await readLogFile(projectPath);
-    const summary = aggregateEvents(events);
-    callback(summary);
-  };
-
-  // Initial load
-  refresh();
-
-  // Set up file watcher using polling (more reliable across platforms)
-  let lastSize = 0;
-  const interval = setInterval(async () => {
-    try {
-      const file = Bun.file(logPath);
-      if (await file.exists()) {
-        const size = file.size;
-        if (size !== lastSize) {
-          lastSize = size;
-          await refresh();
-        }
-      }
-    } catch {
-      // Ignore errors
-    }
-  }, 1000); // Poll every second
-
-  // Return cleanup function
-  return () => {
-    clearInterval(interval);
-    if (watcher) {
-      // Clean up watcher if we add native watching later
-    }
   };
 }

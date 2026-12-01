@@ -34,7 +34,7 @@ import type { EvalEvent } from "./templates.ts";
 export const DEFAULT_EVAL_TIMEOUT_SECONDS = 3600;
 const EVAL_DIR = ".ml-ralph/eval";
 /** Tells evaluate.py where its original directory is, since it runs from a copy */
-export const EVAL_DIR_ENV = "ML_RALPH_EVAL_DIR";
+const EVAL_DIR_ENV = "ML_RALPH_EVAL_DIR";
 /** Where the evaluator finds the sealed holdout; set for holdout runs only */
 export const HOLDOUT_PATH_ENV = "ML_RALPH_HOLDOUT_PATH";
 const MAX_STDERR_CHARS = 300;
@@ -361,7 +361,7 @@ const newEvalId = () =>
   `eval-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
 
 /** Write metrics.json by rename, so a reader never sees a half-written file */
-export async function writeMetrics(
+async function writeMetrics(
   projectDir: string,
   metrics: EvalMetrics,
 ): Promise<void> {

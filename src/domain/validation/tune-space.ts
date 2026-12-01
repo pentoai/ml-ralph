@@ -2,11 +2,11 @@
  * Tune space validation - schema for the space.json that `ml-ralph tune` reads
  */
 
-import type { ValidationError } from "./prd.ts";
+import type { ValidationError } from "./validation-error.ts";
 
 export type TuneValue = number | string | boolean;
 
-export type TuneParamSpec =
+type TuneParamSpec =
   | { type: "float"; low: number; high: number; log?: boolean; step?: number }
   | { type: "int"; low: number; high: number; log?: boolean; step?: number }
   | { type: "categorical"; choices: TuneValue[] };
@@ -130,7 +130,11 @@ const PLACEHOLDER = new RegExp(`(?<!\\$)\\{(${PARAM_NAME})\\}`, "g");
 
 /** The distinct placeholder names in `template`, in order of first use */
 export function findPlaceholders(template: string): string[] {
-  return [...new Set([...template.matchAll(PLACEHOLDER)].map((m) => m[1]!))];
+  return [
+    ...new Set(
+      [...template.matchAll(PLACEHOLDER)].flatMap((m) => (m[1] ? [m[1]] : [])),
+    ),
+  ];
 }
 
 const SHELL_SAFE = /^[A-Za-z0-9_./:=+,@%-]+$/;

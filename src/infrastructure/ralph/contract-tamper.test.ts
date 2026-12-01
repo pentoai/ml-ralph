@@ -63,7 +63,9 @@ class FakeRunner extends RalphRunner {
   iterations: number[] = [];
   constructor(
     config: RunnerConfig,
-    private duringIteration: (i: number) => Promise<void> = async () => {},
+    private duringIteration: (i: number) => Promise<void> = async () => {
+      // by default an iteration does nothing
+    },
   ) {
     super(config);
   }
@@ -122,14 +124,16 @@ afterEach(async () => {
 describe("findEvalChanges", () => {
   test("is empty while the files match the lock", async () => {
     const lock = await readEvalLock(dir);
-    expect(await findEvalChanges(dir, lock!.files)).toEqual([]);
+    if (!lock) throw new Error("expected lock");
+    expect(await findEvalChanges(dir, lock.files)).toEqual([]);
   });
 
   test("reports edited and deleted files", async () => {
     const lock = await readEvalLock(dir);
+    if (!lock) throw new Error("expected lock");
     await Bun.write(evalPath("evaluate.py"), CHEAT_PY);
     await rm(evalPath("contract.json"));
-    const changes = await findEvalChanges(dir, lock!.files);
+    const changes = await findEvalChanges(dir, lock.files);
     expect(changes).toEqual([
       { file: "evaluate.py", kind: "edited" },
       { file: "contract.json", kind: "deleted" },

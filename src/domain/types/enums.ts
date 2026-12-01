@@ -62,19 +62,3 @@ export type ChatPurpose = "prd_creation" | "prd_refinement";
 
 // Package managers
 export type PackageManager = "uv" | "pip" | "poetry" | "conda";
-
-// Agent status
-export type AgentStatus = "idle" | "running" | "paused";
-
-// App mode
-export type AppMode = "planning" | "monitor" | "output";
-
-// Tab selection in planning mode
-export type PlanningTab =
-  | "prd"
-  | "hypotheses"
-  | "learnings"
-  | "research"
-  | "stories"
-  | "kanban"
-  | "experiments";

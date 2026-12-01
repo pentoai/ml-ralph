@@ -1,10 +1,10 @@
 # File Layout
 
-Directory structure for ml-ralph projects and the TUI codebase.
+Directory structure for ml-ralph projects, the user-level stores and the codebase.
 
 ## Project Directory (.ml-ralph/)
 
-When ml-ralph is initialized in a project (`ml-ralph init` or the TUI's first launch), it creates:
+When ml-ralph is initialized in a project (`ml-ralph init`, or the MCP `init` tool), it creates:
 
 ```
 your-ml-project/
@@ -88,7 +88,7 @@ The eval contract. In SETUP the agent drafts `evaluate.py` and `contract.json` w
 }
 ```
 
-Locking fails, with an error naming the file or field, when `contract.json` is missing or invalid, `baseline_score` is missing, or `evaluate.py` does not exist. Only a draft or missing PRD counts as SETUP; any other status (including `blocked`) needs a valid lock. An existing `lock.json` must be well-formed and still cover a valid contract and an existing `evaluate.py`. The runner writes `.ml-ralph/eval-lock.created` when it creates the lock, and the same hashes to the user-level store (below). If `lock.json` or the marker later disappears the runner refuses, naming the file, instead of locking the current files again; `ml-ralph resume` restores them from the store, and `ml-ralph unlock` clears the lock deliberately. The runner refuses to start an iteration without a usable lock and the TUI shows the reason. The holdout data location is deliberately not part of the contract. Before each iteration the runner also re-hashes the two files against the lock and pauses on any difference (see the tamper check in `ARCHITECTURE.md`); a draft PRD does not switch this off once the store has an entry.
+Locking fails, with an error naming the file or field, when `contract.json` is missing or invalid, `baseline_score` is missing, or `evaluate.py` does not exist. Only a draft or missing PRD counts as SETUP; any other status (including `blocked`) needs a valid lock. An existing `lock.json` must be well-formed and still cover a valid contract and an existing `evaluate.py`. The runner writes `.ml-ralph/eval-lock.created` when it creates the lock, and the same hashes to the user-level store (below). If `lock.json` or the marker later disappears the runner refuses, naming the file, instead of locking the current files again; `ml-ralph resume` restores them from the store, and `ml-ralph unlock` clears the lock deliberately. The runner refuses to start an iteration without a usable lock; the run ends with that error, which `ml-ralph status` shows. The holdout data location is deliberately not part of the contract. Before each iteration the runner also re-hashes the two files against the lock and pauses on any difference (see the tamper check in `ARCHITECTURE.md`); a draft PRD does not switch this off once the store has an entry.
 
 ### `.ml-ralph/worktrees/worker-<n>/`
 
@@ -192,57 +192,70 @@ New tasks (MLE-bench lite, internal Pento tasks) are added as a directory with t
 
 ---
 
-## TUI Codebase Structure
+## Run store (`~/.config/ml-ralph/runs/<id>/`)
+
+What a background run and its controllers share, outside the project and keyed like the lock store (`$XDG_CONFIG_HOME` is honoured):
+
+```
+~/.config/ml-ralph/runs/<project id>/
+├── state.json      # status (starting|running|paused|ended), pid, iteration, budget, end_reason, error
+├── output.jsonl    # the agent's stream events of the current or last run, one per line
+├── control/        # one JSON file per queued command: stop, hint, contract, stop_job
+└── daemon.log      # stdout and stderr of the run's process
+```
+
+Only the run's process writes `state.json` and `output.jsonl`; the CLI, the MCP server and the TUI read them and add files to `control/`. See the run store in `ARCHITECTURE.md` for why it is not in the project.
+
+---
+
+## Codebase Structure
 
 ```
 ml-ralph/
 ├── package.json
-├── tsconfig.json
-├── bun.lockb
 ├── README.md
+├── docs/                            # ARCHITECTURE, DATA_MODELS, FILE_LAYOUT (this file), GETTING_STARTED, UI_DESIGN
+├── bench/                           # The bench suite (see above)
+├── tests/                           # End-to-end tests against the real CLI
 │
-├── docs/                            # Documentation
-│   ├── ARCHITECTURE.md
-│   ├── DATA_MODELS.md
-│   ├── FILE_LAYOUT.md               # This file
-│   ├── PROMPTS.md
-│   └── MVP_PLAN.md
-│
-├── src/
-│   ├── index.tsx                    # Entry point
-│   │
-│   ├── domain/                      # Pure types & validation (NO deps)
-│   │   ├── types/                   # PRD, Story, Learning, Research, Job, Kanban, Config, Chat, enums
-│   │   └── validation/              # validatePRD, validateLearning, validateEvalContract, validateBenchSuite
-│   │
-│   ├── infrastructure/              # External integrations
-│   │   ├── bench/                   # `ml-ralph bench`: suite runner (run-bench.ts), claude auth check, --compare table
-│   │   ├── ralph/
-│   │   │   ├── runner.ts            # RalphRunner: spawns claude per iteration, parses stream-json
-│   │   │   ├── init.ts              # initRalph / ensureInitialized
-│   │   │   ├── eval-lock.ts         # Lock .ml-ralph/eval/ by hash; gate iterations on the lock
-│   │   │   ├── lock-store.ts        # User-level copy of the lock hashes (~/.config/ml-ralph/locks)
-│   │   │   ├── lock-command.ts      # `ml-ralph resume | unlock | rekey`
-│   │   │   ├── holdout-guard.ts     # Spot tool calls that name the sealed holdout path in the claude stream
-│   │   │   ├── log-parser.ts        # Read/watch log.jsonl, prd.json, kanban.json
-│   │   │   ├── templates.ts         # Agent prompts and log event types
-│   │   │   └── index.ts
-│   │   ├── tmux/                    # TmuxManager, TmuxLayoutManager
-│   │   └── file-store/              # JsonFileStore (config.json, runs/, JSONL files)
-│   │
-│   ├── application/                 # Orchestration layer
-│   │   ├── orchestrator/            # DefaultOrchestrator (wraps RalphRunner)
-│   │   └── state/                   # zustand store
-│   │
-│   └── ui/                          # OpenTUI components
-│       ├── app.tsx                  # Root component
-│       ├── ink.tsx                  # Ink-compatible Box/Text/useInput on OpenTUI
-│       ├── screens/                 # planning, monitor, output
-│       ├── widgets/                 # knowledge panel, kanban, hypotheses, experiments, activity feed, ...
-│       ├── hooks/                   # use-log-stream, use-ralph-state, use-tmux-layout, use-tmux-pane, ...
-│       └── theme/colors.ts          # Color definitions
-│
-│   Tests are colocated as `*.test.ts` next to the code they test.
+└── src/
+    ├── index.tsx                    # Entry point: dispatches every command
+    │
+    ├── domain/                      # Pure types & validation (NO deps)
+    │   ├── types/
+    │   └── validation/              # validateEvalContract, validateLogEvent, validateBenchSuite, ...
+    │
+    ├── infrastructure/
+    │   ├── control/                 # Operating a run from outside
+    │   │   ├── ops.ts               # The operations: status, results, start, stop, hint, approve, jobs, report
+    │   │   ├── setup.ts             # Setup checklist, approvePrd, setHoldoutPath
+    │   │   ├── run-store.ts         # state.json, control queue, output.jsonl (user-level)
+    │   │   ├── daemon.ts            # The background run: RalphRunner without a UI (`ml-ralph _run`)
+    │   │   ├── cli.ts               # Text and --json renderings of the operations
+    │   │   └── manual.ts            # The operator manual and the MCP prompts
+    │   ├── mcp/server.ts            # `ml-ralph mcp`: tools, resources, prompts on stdio (MCP SDK v2)
+    │   ├── bench/                   # `ml-ralph bench`: suite runner, claude auth check, --compare table
+    │   ├── ralph/
+    │   │   ├── runner.ts            # RalphRunner: spawns claude per iteration, parses stream-json, gates results
+    │   │   ├── init.ts              # initRalph
+    │   │   ├── eval-command.ts      # `ml-ralph eval`: runner-owned scoring
+    │   │   ├── eval-lock.ts         # Lock .ml-ralph/eval/ by hash; gate iterations on the lock
+    │   │   ├── lock-store.ts        # User-level copy of the lock hashes (~/.config/ml-ralph/locks)
+    │   │   ├── lock-command.ts      # `ml-ralph resume | unlock | rekey`
+    │   │   ├── promotion.ts, verifier.ts, holdout.ts, holdout-guard.ts, budget.ts, jobs.ts, sandbox.ts, workers.ts, report.ts, ...
+    │   │   ├── log-parser.ts        # Read log.jsonl, prd.json, kanban.json
+    │   │   ├── templates.ts         # Agent prompts and log event types
+    │   │   └── index.ts
+    │   └── file-store/              # JsonFileStore (config.json, runs/active.json)
+    │
+    └── ui/                          # The TUI (imported only by `ml-ralph tui`)
+        ├── app.tsx                  # The one screen: polls the operations, handles keys
+        ├── view.ts                  # What each panel shows, as plain lines (tested without a renderer)
+        ├── ink.tsx                  # Ink-compatible Box/Text/useInput on OpenTUI
+        ├── widgets/log-event-formatter.ts
+        └── theme/colors.ts
+
+Tests are colocated as `*.test.ts` next to the code they test.
 ```
 
 ## Naming Conventions

@@ -40,11 +40,8 @@ import {
   relockEvalContract,
 } from "./eval-lock.ts";
 import { readGpuHours } from "./gpu-hours.ts";
-import {
-  type HoldoutResult,
-  readHoldoutPath,
-  scoreHoldout,
-} from "./holdout.ts";
+import { type HoldoutResult, scoreHoldout } from "./holdout.ts";
+import { readHoldoutPath } from "./holdout-config.ts";
 import {
   findHoldoutToolUse,
   type HoldoutNeedles,
@@ -131,7 +128,7 @@ export interface RunnerConfig {
   completionDeps?: Partial<CompletionDeps>;
 }
 
-export type CompletionBlockedReason =
+type CompletionBlockedReason =
   | "holdout_not_configured"
   | "holdout_unavailable"
   | "holdout_already_scored"
@@ -155,7 +152,7 @@ const errorText = (error: unknown) =>
   oneLine(error instanceof Error ? error.message : String(error));
 
 /** The contract's success criterion, in its direction: at or past success_threshold */
-export function meetsSuccess(
+function meetsSuccess(
   contract: { direction: "max" | "min"; success_threshold: number },
   score: number,
 ): boolean {
@@ -246,7 +243,7 @@ If you have a candidate you believe is a new best, follow "Completing a Candidat
 Only the runner decides whether a candidate is promoted, and only the runner ends the run.`;
 
 export class RalphRunner {
-  private config: RunnerConfig;
+  private config: RunnerConfig & { maxIterations: number };
   private running = false;
   /** The run's loops, in worker order; empty until start() */
   private workers: WorkerCtx[] = [];
@@ -284,10 +281,7 @@ export class RalphRunner {
     null;
 
   constructor(config: RunnerConfig) {
-    this.config = {
-      maxIterations: 10,
-      ...config,
-    };
+    this.config = { ...config, maxIterations: config.maxIterations ?? 10 };
   }
 
   /**
@@ -332,7 +326,9 @@ export class RalphRunner {
       await this.appendLogEvent({
         type: "worktrees_cleaned",
         removed: stale.length,
-      }).catch(() => {});
+      }).catch(() => {
+        // best effort: the cleanup happened even if logging it failed
+      });
     }
     await pruneStaleJobs(this.config.projectPath, undefined, (name) =>
       removeContainer(this.config.dockerBin ?? "docker", name),
@@ -376,7 +372,9 @@ export class RalphRunner {
     }
 
     this.running = true;
-    let settle = () => {};
+    let settle = () => {
+      // replaced by the promise's resolve below
+    };
     this.settled = new Promise<void>((resolve) => {
       settle = resolve;
     });
@@ -403,7 +401,7 @@ export class RalphRunner {
       }
       this.workers = [newWorker(1, this.config.projectPath, false)];
 
-      for (let i = 1; i <= this.config.maxIterations!; i++) {
+      for (let i = 1; i <= this.config.maxIterations; i++) {
         if (!this.running) break;
 
         if (!(await this.verifyContract())) return;
@@ -465,8 +463,9 @@ export class RalphRunner {
         );
         const finished: WorkerIteration[] = [];
         for (const [index, outcome] of outcomes.entries()) {
+          const worker = active[index];
           if (outcome.status === "fulfilled") finished.push(outcome.value);
-          else await this.workerFailed(active[index]!, outcome.reason);
+          else if (worker) await this.workerFailed(worker, outcome.reason);
         }
 
         const access = this.holdoutAccessed();
@@ -482,10 +481,11 @@ export class RalphRunner {
 
         // Both workers are done: their conclusions are merged before anyone reads them again
         await this.syncConclusions();
+        const [only] = finished;
         this.config.onIterationEnd?.(
           i,
-          finished.length === 1 && !finished[0]!.worker.tagged
-            ? finished[0]!.result
+          only && finished.length === 1 && !only.worker.tagged
+            ? only.result
             : finished
                 .map((f) => `[worker ${f.worker.id}]\n${f.result}`)
                 .join("\n\n"),
@@ -506,7 +506,7 @@ export class RalphRunner {
         }
       }
 
-      if (this.running && this.currentIteration >= this.config.maxIterations!) {
+      if (this.running && this.currentIteration >= this.config.maxIterations) {
         await this.endRun("max_iterations");
         await clearRunId(this.config.projectPath);
       }
@@ -521,9 +521,13 @@ export class RalphRunner {
           this.endCause ?? (this.userStopped ? "user_quit" : "error"),
         );
       }
-      await this.syncConclusions().catch(() => {});
+      await this.syncConclusions().catch(() => {
+        // best effort: a failed sync must not keep the run from ending
+      });
       await removeWorktrees(this.config.projectPath, this.worktrees).catch(
-        () => {},
+        () => {
+          // best effort: the next start cleans stale worktrees
+        },
       );
       this.worktrees = [];
       this.running = false;
@@ -630,7 +634,9 @@ export class RalphRunner {
       w.process = null;
     }
     // Sandbox jobs run in containers outside the TUI's process tree: stopping the run stops them
-    return Promise.all([done, this.stopSandboxJobs()]).then(() => {});
+    return Promise.all([done, this.stopSandboxJobs()]).then(() => {
+      // drop the results: callers only wait for both to finish
+    });
   }
 
   /** Stop the jobs this run's agent started in containers, and remove their containers */
@@ -648,7 +654,9 @@ export class RalphRunner {
           })
             // killing the `docker run` client does not stop the container: remove it now, not after the grace period
             .then(() => removeContainer(docker, job.container as string))
-            .catch(() => {}),
+            .catch(() => {
+              // the container may already be gone
+            }),
         ),
     );
   }
@@ -766,7 +774,9 @@ export class RalphRunner {
       jobs.map((job) =>
         stopJob(this.config.projectPath, job, {
           removeContainer: (name) => removeContainer(docker, name),
-        }).catch(() => {}),
+        }).catch(() => {
+          // best effort: one job that will not stop must not keep the others running
+        }),
       ),
     );
   }
@@ -1333,12 +1343,19 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
     });
   };
 
+  /** The single-session worker, which start() sets up before any iteration runs */
+  private firstWorker(): WorkerCtx {
+    const worker = this.workers[0];
+    if (!worker) throw new Error("No worker: start() sets one up first");
+    return worker;
+  }
+
   /**
    * Run a single iteration
    */
   protected async runIteration(
     prompt: string,
-    w: WorkerCtx = this.workers[0]!,
+    w: WorkerCtx = this.firstWorker(),
   ): Promise<string> {
     // Each worker has its own experiment cap: its slots are keyed by iteration and worker
     const iterationId = w.tagged
@@ -1515,7 +1532,9 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
           if (this.holdoutAccess || this.budgetStop) break;
         }
         if (this.holdoutAccess || this.budgetStop) {
-          await reader.cancel().catch(() => {});
+          await reader.cancel().catch(() => {
+            // the stream may already be closed
+          });
           break;
         }
       }
@@ -1555,7 +1574,7 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
   protected processLine(
     line: string,
     fullResult: string,
-    w: WorkerCtx = this.workers[0]!,
+    w: WorkerCtx = this.firstWorker(),
   ): string {
     const parsed = parseStreamLine(line, w.lastToolCall, this.holdoutNeedles);
     w.lastToolCall = parsed.lastToolCall;
@@ -1579,7 +1598,7 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
   }
 }
 
-export interface ToolCallRef {
+interface ToolCallRef {
   name: string;
   input: Record<string, unknown>;
 }
@@ -1589,7 +1608,7 @@ export interface ToolCallRef {
  * Pure: takes the previous tool call (for pairing with tool_result) and
  * returns the events to emit plus the updated tool call.
  */
-export function parseStreamEvent(
+function parseStreamEvent(
   event: Record<string, unknown>,
   lastToolCall: ToolCallRef | null,
 ): { outputs: StreamEvent[]; lastToolCall: ToolCallRef | null } {
@@ -1716,7 +1735,7 @@ export function parseStreamEvent(
   return { outputs, lastToolCall };
 }
 
-export interface ParsedStreamLine {
+interface ParsedStreamLine {
   outputs: StreamEvent[];
   lastToolCall: ToolCallRef | null;
   /** Final result text, set only for a "result" event */
@@ -1733,7 +1752,7 @@ export interface ParsedStreamLine {
  * holdout `needles`, a tool_use whose input contains one is flagged in
  * `holdoutAccess`, whatever else the line parses to.
  */
-export function parseStreamLine(
+function parseStreamLine(
   line: string,
   lastToolCall: ToolCallRef | null,
   needles: HoldoutNeedles = [],

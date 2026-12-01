@@ -30,7 +30,7 @@ export interface ExperimentTrust {
 /** Reported numbers are copied from rounded output, so allow a little slack */
 const mismatchTolerance = (mean: number) => 1e-3 * Math.max(1, Math.abs(mean));
 
-export function evalFor(
+function evalFor(
   experiment: ExperimentLike,
   evals: VerifiedEvals,
 ): EvalSummary | null {

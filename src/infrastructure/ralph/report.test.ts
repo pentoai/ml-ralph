@@ -335,7 +335,12 @@ describe("report.md at the end of a run", () => {
         throw new Error("claude exploded");
       }
     }
-    const runner = new Boom({ projectPath: dir, onError: () => {} });
+    const runner = new Boom({
+      projectPath: dir,
+      onError: () => {
+        // errors are not under test here
+      },
+    });
     await expect(runner.start()).rejects.toThrow("claude exploded");
     expect(await Bun.file(reportPath("run-1")).text()).toContain(
       "End reason: error",
@@ -344,7 +349,9 @@ describe("report.md at the end of a run", () => {
   });
 
   test("isRunning stays true until stop() has the report on disk", async () => {
-    let release = () => {};
+    let release = () => {
+      // replaced by the promise's resolve below
+    };
     class Hang extends RalphRunner {
       protected override async runIteration(): Promise<string> {
         await new Promise<void>((r) => {

@@ -5,7 +5,7 @@
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
-import { holdoutConfigFile, readHoldoutPath } from "./holdout.ts";
+import { holdoutConfigFile, readHoldoutPath } from "./holdout-config.ts";
 
 /**
  * What the runner holds while a run is active; only matching text, never the

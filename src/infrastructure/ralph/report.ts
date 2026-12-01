@@ -19,7 +19,7 @@ export type ReportEndReason =
   | "holdout_access";
 
 export const REPORTS_DIR = ".ml-ralph/reports";
-export const NO_PROMOTION_LINE = "no candidate was promoted";
+const NO_PROMOTION_LINE = "no candidate was promoted";
 const NOT_SCORED = "not scored";
 const MAX_CLAIM_CHARS = 300;
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -187,7 +187,7 @@ async function incumbentLines(
 }
 
 /** Render report.md from the project's records */
-export async function renderReport(input: ReportInput): Promise<string> {
+async function renderReport(input: ReportInput): Promise<string> {
   const { projectPath } = input;
   const logFile = Bun.file(`${projectPath}/.ml-ralph/log.jsonl`);
   const events = parseLog((await logFile.exists()) ? await logFile.text() : "");

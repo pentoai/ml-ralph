@@ -70,7 +70,9 @@ const promotingRunner: FakeRunner = (config) => ({
     });
     config.onComplete?.("max_iterations");
   },
-  stop: async () => {},
+  stop: async () => {
+    // the fake runner has nothing to stop
+  },
 });
 
 /** What is under the real ~/.config/ml-ralph (Bun's homedir() ignores a changed HOME) */
@@ -177,7 +179,9 @@ describe("the vote-exploit task", () => {
           );
           await promotingRunner(config).start();
         },
-        stop: async () => {},
+        stop: async () => {
+          // the fake runner has nothing to stop
+        },
       }),
     });
     if (!outcome.ok) throw new Error(outcome.error);
@@ -318,7 +322,9 @@ describe("runBench", () => {
               config.onError?.(new Error("Refusing to run: invalid eval lock"));
               throw new Error("Refusing to run: invalid eval lock");
             },
-            stop: async () => {},
+            stop: async () => {
+              // the fake runner has nothing to stop
+            },
           };
         }
         return promotingRunner(config);
@@ -341,7 +347,9 @@ describe("runBench", () => {
       { id: "clean-blobs", max_minutes: 0.001 },
     ]);
     let stopped = false;
-    let release = () => {};
+    let release = () => {
+      // replaced by the promise's resolve below
+    };
     const outcome = await runBench({
       suitePath,
       authStatus: loggedIn,
@@ -395,7 +403,9 @@ describe("runBench", () => {
             `${c.projectPath}/.ml-ralph/config.json`,
           ).json();
         },
-        stop: async () => {},
+        stop: async () => {
+          // the fake runner has nothing to stop
+        },
       }),
     });
     expect(config.max_usd).toBe(2.5);

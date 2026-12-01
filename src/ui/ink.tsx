@@ -1,18 +1,6 @@
-import { EventEmitter } from "node:events";
 import { type KeyEvent, TextAttributes } from "@opentui/core";
-import {
-  useKeyboard,
-  useRenderer,
-  useTerminalDimensions,
-} from "@opentui/react";
-import {
-  createContext,
-  createElement,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-} from "react";
+import { useKeyboard, useRenderer } from "@opentui/react";
+import { createContext, createElement, useContext, useMemo } from "react";
 
 type Size = number | `${number}%` | "auto";
 
@@ -317,47 +305,3 @@ export function useApp() {
     [renderer],
   );
 }
-
-export function useFocusManager() {
-  return useMemo(
-    () => ({
-      disableFocus: () => {},
-      enableFocus: () => {},
-      focusNext: () => {},
-      focusPrevious: () => {},
-      focus: () => {},
-    }),
-    [],
-  );
-}
-
-type ResizeListener = () => void;
-type StdoutLike = EventEmitter & { columns: number; rows: number };
-
-export function useStdout(): { stdout: StdoutLike } {
-  const renderer = useRenderer();
-  const { width, height } = useTerminalDimensions();
-  const stdoutRef = useRef<StdoutLike | null>(null);
-
-  if (!stdoutRef.current) {
-    const stdout = new EventEmitter() as StdoutLike;
-    stdout.columns = renderer.width;
-    stdout.rows = renderer.height;
-    stdoutRef.current = stdout;
-  }
-
-  useEffect(() => {
-    const stdout = stdoutRef.current;
-    if (!stdout) return;
-    const changed = stdout.columns !== width || stdout.rows !== height;
-    stdout.columns = width;
-    stdout.rows = height;
-    if (changed) {
-      stdout.emit("resize");
-    }
-  }, [width, height]);
-
-  return { stdout: stdoutRef.current };
-}
-
-export type { ResizeListener };

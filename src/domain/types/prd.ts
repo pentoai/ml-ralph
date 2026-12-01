@@ -4,32 +4,32 @@
 
 import type { CriterionPriority, StoryStatus, StoryType } from "./enums.ts";
 
-export interface SuccessCriterion {
+interface SuccessCriterion {
   id: string;
   description: string;
   priority: CriterionPriority;
   validation: string; // How to verify this is met
 }
 
-export interface DataSource {
+interface DataSource {
   name: string;
   path?: string;
   description: string;
   details?: Record<string, unknown>;
 }
 
-export interface EvaluationConfig {
+interface EvaluationConfig {
   metric: string; // Primary metric (e.g., "AUC-ROC")
   validationStrategy: string; // e.g., "5-fold CV", "temporal split"
   testSet?: string; // Hold-out test set description
 }
 
-export interface Scope {
+interface Scope {
   inScope: string[];
   outOfScope: string[];
 }
 
-export interface Story {
+interface Story {
   id: string; // "US-001"
   title: string;
   description: string;
@@ -64,43 +64,4 @@ export interface PRD {
 
   // Work
   stories: Story[];
-}
-
-/**
- * Create a new story with defaults
- */
-export function createStory(
-  partial: Pick<Story, "id" | "title" | "description" | "hypothesis" | "type">,
-): Story {
-  return {
-    ...partial,
-    status: "pending",
-    createdAt: new Date().toISOString(),
-  };
-}
-
-/**
- * Create an empty PRD template
- */
-export function createEmptyPRD(projectName: string): PRD {
-  const now = new Date().toISOString();
-  return {
-    project: projectName,
-    description: "",
-    createdAt: now,
-    updatedAt: now,
-    goal: "",
-    successCriteria: [],
-    constraints: [],
-    scope: {
-      inScope: [],
-      outOfScope: [],
-    },
-    dataSources: [],
-    evaluation: {
-      metric: "",
-      validationStrategy: "",
-    },
-    stories: [],
-  };
 }

@@ -197,7 +197,9 @@ beforeEach(async () => {
   );
   await Bun.write(join(dir, ".ml-ralph/eval/evaluate.py"), "print('x')\n");
   expect((await lockEvalContract(dir)).ok).toBe(true);
-  lockFiles = (await readEvalLock(dir))!.files;
+  const lock = await readEvalLock(dir);
+  if (!lock) throw new Error("expected an eval lock");
+  lockFiles = lock.files;
   await Bun.write(
     join(dir, BASELINE_PATH),
     JSON.stringify({ ref: BASE_REF, recorded_at: LONG_AGO }),
@@ -536,7 +538,9 @@ describe("judgeCandidate", () => {
       JSON.stringify(contract),
     );
     expect((await relockEvalContract(dir)).ok).toBe(true);
-    lockFiles = (await readEvalLock(dir))!.files;
+    const lock = await readEvalLock(dir);
+    if (!lock) throw new Error("expected an eval lock");
+    lockFiles = lock.files;
 
     const worse = await writeEval({ mean: 0.55, std: 0.01 });
     expect((await judge(worse)).verdict).toBe("rejected");

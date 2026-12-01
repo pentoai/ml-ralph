@@ -662,7 +662,9 @@ describe("the runner with --sandbox docker", () => {
       dockerBin: docker,
       onError: (e) => errors.push(e.message),
     });
-    const started = runner.start().catch(() => {});
+    const started = runner.start().catch(() => {
+      // errors are collected by onError above
+    });
     for (let i = 0; i < 200; i++) {
       if ((await calls(stub)).some((c) => c.startsWith("run "))) break;
       await Bun.sleep(25);
@@ -684,9 +686,13 @@ describe("the runner with --sandbox docker", () => {
       maxIterations: 3,
       sandbox: "docker",
       dockerBin: docker,
-      onError: () => {},
+      onError: () => {
+        // errors are not under test here
+      },
     });
-    const started = runner.start().catch(() => {});
+    const started = runner.start().catch(() => {
+      // the test checks the outcome below, not how start() settles
+    });
     for (let i = 0; i < 200; i++) {
       if ((await calls(stub)).some((c) => c.startsWith("run "))) break;
       await Bun.sleep(25);

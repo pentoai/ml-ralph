@@ -99,7 +99,9 @@ function scripted(lrs: number[]) {
     async tell(id, value) {
       told.push([id, value]);
     },
-    async close() {},
+    async close() {
+      // the fake optimizer holds nothing to close
+    },
   };
   const starts: unknown[] = [];
   const startOptimizer: StartOptimizer = async (o) => {
@@ -256,8 +258,12 @@ describe("a sweep", () => {
     await git("commit", "-q", "-m", "space");
     const optimizer: TuneOptimizer = {
       ask: async () => ({ id: 0, params: { name: "a b; touch pwned" } }),
-      tell: async () => {},
-      close: async () => {},
+      tell: async () => {
+        // the stub optimizer ignores results
+      },
+      close: async () => {
+        // the stub optimizer holds nothing to close
+      },
     };
     await runTuneCommand(
       [

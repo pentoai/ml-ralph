@@ -208,7 +208,9 @@ async function runWorkers(maxIterations: number, workers: number | null = 2) {
     onError: (e) => errors.push(e.message),
     onOutput: (e) => output.push(e),
   });
-  await runner.start().catch(() => {});
+  await runner.start().catch(() => {
+    // the test checks the outcome below, not how start() settles
+  });
   return { completions, errors, output };
 }
 
@@ -281,8 +283,11 @@ describe("--workers 2", () => {
     // Both iteration-1 sessions end before either iteration-2 session starts
     const lastEnd = ns("end", "1")
       .sort((a, b) => (a < b ? -1 : 1))
-      .at(-1)!;
-    const firstStart = ns("start", "2").sort((a, b) => (a < b ? -1 : 1))[0]!;
+      .at(-1);
+    const firstStart = ns("start", "2").sort((a, b) => (a < b ? -1 : 1))[0];
+    if (lastEnd === undefined || firstStart === undefined) {
+      throw new Error("expected session start and end lines");
+    }
     expect(lastEnd <= firstStart).toBe(true);
     expect(
       output.some((e) =>

@@ -25,8 +25,8 @@ import { join } from "node:path";
 import { runGit } from "./git.ts";
 import { WORKER_MARKER } from "./log-command.ts";
 
-export const MAX_WORKERS = 2;
-export const WORKTREES_DIR = ".ml-ralph/worktrees";
+const MAX_WORKERS = 2;
+const WORKTREES_DIR = ".ml-ralph/worktrees";
 
 const CONCLUSIONS = "conclusions.md";
 /** State directories the agent or its tools write into */
@@ -216,7 +216,9 @@ async function removeWorktreeDir(
   await unlinkLinks(dir);
   await runGit(projectPath, ["worktree", "remove", "--force", dir]);
   // A crashed run can leave a directory git no longer knows (or never finished creating)
-  await rm(dir, { recursive: true, force: true }).catch(() => {});
+  await rm(dir, { recursive: true, force: true }).catch(() => {
+    // the directory may not exist
+  });
   await runGit(projectPath, ["worktree", "prune"]);
 }
 

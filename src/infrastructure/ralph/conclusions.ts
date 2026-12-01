@@ -7,10 +7,10 @@
 
 import { join } from "node:path";
 
-export const CONCLUSIONS_FILE = ".ml-ralph/conclusions.md";
+const CONCLUSIONS_FILE = ".ml-ralph/conclusions.md";
 export const MAX_CONCLUSIONS_WORDS = 300;
-export const DEFAULT_RECENT_EVENTS = 30;
-export const CONCLUSIONS_CHANGE_REASONS = [
+const DEFAULT_RECENT_EVENTS = 30;
+const CONCLUSIONS_CHANGE_REASONS = [
   "contradiction",
   "new_category",
   "flipped_recommendation",
@@ -38,9 +38,7 @@ export async function ensureConclusions(projectPath: string): Promise<void> {
 }
 
 /** How many recent log events to inline: config.json `recent_events`, default 30 */
-export async function readRecentEventsCount(
-  projectPath: string,
-): Promise<number> {
+async function readRecentEventsCount(projectPath: string): Promise<number> {
   try {
     const config = await Bun.file(
       join(projectPath, ".ml-ralph/config.json"),

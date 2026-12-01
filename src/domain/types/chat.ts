@@ -4,7 +4,7 @@
 
 import type { ChatPurpose, ChatRole } from "./enums.ts";
 
-export interface ToolCall {
+interface ToolCall {
   id: string;
   tool: string; // Tool name
   input: unknown; // Tool input
@@ -12,7 +12,7 @@ export interface ToolCall {
   status: "running" | "completed" | "error";
 }
 
-export interface ChatMessage {
+interface ChatMessage {
   id: string; // UUID
   timestamp: string; // ISO timestamp
   role: ChatRole;
@@ -28,35 +28,4 @@ export interface ChatSession {
   createdAt: string; // ISO timestamp
   updatedAt: string; // ISO timestamp
   messages: ChatMessage[];
-}
-
-/**
- * Create a new chat message
- */
-export function createChatMessage(
-  role: ChatRole,
-  content: string,
-  toolCalls?: ToolCall[],
-): ChatMessage {
-  return {
-    id: crypto.randomUUID(),
-    timestamp: new Date().toISOString(),
-    role,
-    content,
-    toolCalls,
-  };
-}
-
-/**
- * Create a new chat session
- */
-export function createChatSession(purpose: ChatPurpose): ChatSession {
-  const now = new Date().toISOString();
-  return {
-    id: crypto.randomUUID(),
-    purpose,
-    createdAt: now,
-    updatedAt: now,
-    messages: [],
-  };
 }

@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readHoldoutPath } from "./holdout.ts";
+import { readHoldoutPath } from "./holdout-config.ts";
 
 export type SandboxMode = "docker";
 
@@ -18,7 +18,7 @@ export const SANDBOX_IMAGE = "ml-ralph-sandbox:1";
 export const API_KEY_ENV = "ANTHROPIC_API_KEY";
 /** Where the shim in the container finds the request directory */
 export const SANDBOX_DIR_ENV = "ML_RALPH_SANDBOX_DIR";
-export const CONTAINER_LABEL = "ml-ralph.sandbox";
+const CONTAINER_LABEL = "ml-ralph.sandbox";
 const CONTEXT_DIR = join(dirname(fileURLToPath(import.meta.url)), "sandbox");
 
 export const buildCommand = (docker = "docker", image = SANDBOX_IMAGE) =>
@@ -148,7 +148,7 @@ export async function checkSandbox(
 }
 
 /** What runs in a container: the agent, a job it started or an eval of its candidate */
-export type ContainerKind = "agent" | "job" | "eval" | "holdout";
+type ContainerKind = "agent" | "job" | "eval" | "holdout";
 
 export interface ContainerSpec {
   /** The project directory, mounted at the same absolute path inside */
@@ -230,7 +230,7 @@ export function containerArgs(
   ];
 }
 
-export interface WrappedCommand {
+interface WrappedCommand {
   argv: string[];
   /** The container's name, for removal when the process is killed from outside */
   container: string;
