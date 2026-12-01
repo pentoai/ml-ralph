@@ -456,6 +456,9 @@ describe("operating a run over MCP", () => {
       "jobs",
       "stop_job",
       "tail_job",
+      "snapshot",
+      "board",
+      "submit",
       "resolve_contract_change",
     ]);
     expect(await session.read("ml-ralph://manual")).toContain(

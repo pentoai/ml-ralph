@@ -130,14 +130,39 @@ commit, and one claim per runner eval. The best commit is tagged
 \`ralph/best\`. Summarise it for the user and state the end reason plainly: a
 run that hit a budget cap did not succeed.
 
+## 5. Track runs and submit to a leaderboard
+
+- **snapshot** (\`--out <file>\`) — one JSON document with everything below:
+  status, every runner-scored eval and promotion, the whole research log, the
+  GPU jobs and the Kaggle submissions. Take one on each machine that runs a
+  project and copy it to where you build the board.
+- **board** (\`<snapshot.json | project dir>... --out board.html\`) — one
+  static page with a tab per run: the incumbent over time with every runner
+  eval as a dot coloured by worker and the Kaggle public scores next to them,
+  every tested idea (hypothesis, eval, score ± std, commit, the runner's and
+  the agent's decision), the submissions, and one lane per worker with its
+  phases, evals, GPU jobs and the points where the workers' conclusions merged.
+  It needs no network and has no scripts.
+- **submit** (\`--competition <slug> --build '<command>'\`, both remembered
+  after the first call; \`--dry-run\`; \`--refresh\`) — checks out the
+  incumbent's commit in a temporary worktree, runs the build command there
+  (it must write the file named by \`$ML_RALPH_SUBMISSION\`;
+  \`$ML_RALPH_PROJECT_DIR\` points at the project for its data), sends the file
+  with the Kaggle CLI and records the public and private scores in the run
+  store, outside the project. A competition allows a few submissions a day,
+  so submitting is the user's decision. File-upload competitions only.
+
+Leaderboard scores never go into the project: the research agent would start
+tuning against them. \`snapshot\` and \`submit\` are refused inside its session.
+
 ## Rules
 
 - Do not edit \`.ml-ralph/eval/\`, \`log.jsonl\`, \`evals/\`, \`incumbent.json\`
   or \`conclusions.md\` once a run has started.
 - Do not read, move or mention the holdout data.
 - Do not edit the research agent's code while a run is active.
-- Control commands (start, stop, approve, holdout, hint) are refused inside
-  the research agent's own session.
+- Control commands (start, stop, approve, holdout, hint, snapshot, submit) are
+  refused inside the research agent's own session.
 
 ## CLI reference
 
@@ -159,6 +184,9 @@ ml-ralph contract relock|stop    answer a pause                            [reso
 ml-ralph job list                training jobs                             [jobs]
 ml-ralph job stop <id>                                                     [stop_job]
 ml-ralph job tail <id>                                                     [tail_job]
+ml-ralph snapshot [--out <file>] one JSON document for the board
+ml-ralph board <snapshot|dir>... [--out board.html]
+ml-ralph submit [--competition <slug>] [--build '<cmd>'] [--dry-run] [--refresh]
 ml-ralph mcp                     MCP server on stdio
 ml-ralph tui                     live view with the same actions
 \`\`\`

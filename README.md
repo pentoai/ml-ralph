@@ -31,6 +31,8 @@ ml-ralph results                     # runner-verified scores and promotions
 ml-ralph logs --follow               # the agent's output
 ml-ralph stop                        # ends the run and writes the report
 ml-ralph tui                         # live view with the same actions
+ml-ralph board <snapshot.json>...    # one static page tracking several runs
+ml-ralph submit                      # send the incumbent to Kaggle, keep the score from the agent
 ```
 
 ### Let your agent operate it (MCP)

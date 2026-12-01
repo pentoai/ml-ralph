@@ -74,6 +74,18 @@ The run is a background process: closing the terminal does not stop it. `ml-ralp
 
 When the run ends, `ml-ralph report` prints `.ml-ralph/reports/<run id>/report.md`, and the best commit is tagged `ralph/best`. Read the end reason first: `completed` means the verifier approved and the holdout confirmed the result; `max_iterations` and `budget_exhausted` mean it did not get there.
 
+### Track several runs and a leaderboard
+
+```bash
+ml-ralph snapshot --out s6e11.json      # on each machine that runs a project
+ml-ralph board s6e11.json s6e12.json --out board.html
+ml-ralph submit --competition playground-series-s6e11 \
+  --build 'python predict.py --data "$ML_RALPH_PROJECT_DIR/data" --out "$ML_RALPH_SUBMISSION"'
+ml-ralph submit --refresh               # fetch scores Kaggle had not computed yet
+```
+
+`board` writes one static page with a tab per run: the incumbent over time with every runner eval (one dot per eval, coloured by worker) and the Kaggle public scores, every tested idea with its runner score, commit and decisions, the submissions, and one lane per worker showing its phases, evals, GPU jobs and where the workers' conclusions merged. `submit` builds the incumbent's submission at its commit in a temporary worktree and keeps the leaderboard scores in the user-level run store, where the research agent cannot read them. `--competition` and `--build` are remembered after the first successful submit.
+
 If a locked eval file changes mid-run, the run pauses. `ml-ralph status` says what changed; answer with `ml-ralph contract relock` or `ml-ralph contract stop`.
 
 ## With an agent (MCP)

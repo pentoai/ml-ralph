@@ -96,6 +96,12 @@ Watch:
   ml-ralph job list | stop <id> | tail <id>        Training jobs
   ml-ralph tui [project-path]     Live view with the same actions (also: ml-ralph with no arguments)
 
+Track and submit:
+  ml-ralph snapshot [--out <file>]                One JSON document: status, results, log, GPU jobs, submissions
+  ml-ralph board <snapshot.json|dir>... [--out board.html]   One static page with a tab per run
+  ml-ralph submit [--competition <slug>] [--build '<cmd>'] [--dry-run] [--refresh]
+                                  Send the incumbent to Kaggle; scores stay outside the project
+
 Integrate:
   ml-ralph mcp [--project <path>] MCP server on stdio (tools, resources, prompts)
                                   Claude Code: claude mcp add ml-ralph -- bunx @pentoai/ml-ralph mcp

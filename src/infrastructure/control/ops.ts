@@ -68,11 +68,11 @@ const DEFAULT_MAX_ITERATIONS = 10;
  * shell and any MCP server it starts inherit it. Best effort in host mode,
  * like the holdout guard.
  */
-function insideRunSession(env: Env = process.env): boolean {
+export function insideRunSession(env: Env = process.env): boolean {
   return Boolean(env[ITERATION_ENV]);
 }
 
-const INSIDE_RUN = {
+export const INSIDE_RUN = {
   ok: false as const,
   error:
     "refused: this is the agent session of a run. Only the user or their controlling agent may control a run, approve a PRD or configure the holdout.",
