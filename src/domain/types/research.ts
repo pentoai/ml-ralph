@@ -4,7 +4,7 @@
 
 import type { ResearchType } from "./enums.ts";
 
-export interface CodeSnippet {
+interface CodeSnippet {
   language: string;
   code: string;
   description: string;
@@ -30,17 +30,4 @@ export interface ResearchItem {
   // Extracted content
   keyTakeaways: string[]; // Bullet points
   codeSnippets?: CodeSnippet[]; // Useful code
-}
-
-/**
- * Create a new research item with defaults
- */
-export function createResearchItem(
-  partial: Omit<ResearchItem, "id" | "timestamp">,
-): ResearchItem {
-  return {
-    ...partial,
-    id: `R-${Date.now()}`,
-    timestamp: new Date().toISOString(),
-  };
 }

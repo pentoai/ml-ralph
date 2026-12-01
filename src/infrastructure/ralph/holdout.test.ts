@@ -18,12 +18,8 @@ import { basename, join } from "node:path";
 import { runEvalCommand } from "./eval-command.ts";
 import { lockEvalContract } from "./eval-lock.ts";
 import { EVALS_DIR, readEvalMetrics } from "./eval-metrics.ts";
-import {
-  holdoutConfigFile,
-  holdoutGap,
-  readHoldoutPath,
-  scoreHoldout,
-} from "./holdout.ts";
+import { holdoutGap, scoreHoldout } from "./holdout.ts";
+import { holdoutConfigFile, readHoldoutPath } from "./holdout-config.ts";
 import { initRalph } from "./init.ts";
 import { RalphRunner } from "./runner.ts";
 

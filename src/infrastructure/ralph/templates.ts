@@ -5,10 +5,10 @@
 import pkg from "../../../package.json" with { type: "json" };
 
 /** How the agent runs `ml-ralph log`, pinned to the version whose CLI has the command */
-export const LOG_COMMAND = `bunx @pentoai/ml-ralph@${pkg.version} log`;
+const LOG_COMMAND = `bunx @pentoai/ml-ralph@${pkg.version} log`;
 
 /** How the agent starts a training job the runner and TUI can track */
-export const JOB_COMMAND = `bunx @pentoai/ml-ralph@${pkg.version} job start`;
+const JOB_COMMAND = `bunx @pentoai/ml-ralph@${pkg.version} job start`;
 
 /** How the agent submits a candidate for scoring by the runner */
 export const EVAL_COMMAND = `bunx @pentoai/ml-ralph@${pkg.version} eval`;
@@ -240,14 +240,16 @@ JSON
 ## Two Modes
 
 ### SETUP Mode (No approved PRD)
-When \`prd.json\` doesn't exist or has \`status: "draft"\`:
-1. Understand the problem through conversation
-2. Ask clarifying questions (one at a time)
-3. Write \`prd.json\` with \`status: "draft"\`
-4. Refine based on feedback
-5. Draft the eval contract WITH the user (see "Eval Contract" below)
-6. Initialize \`kanban.json\` with first planned tasks (while the PRD is still a draft)
-7. When user says "go/start", set \`status: "approved"\` as your LAST action and end the iteration immediately with \`<iteration_complete>\` — do no EXECUTION work in that iteration. The runner locks the eval files when the next iteration starts.
+Setup belongs to the **operator**: the user, or the agent they control ml-ralph with (CLI or MCP). The operator writes \`prd.json\` and the eval contract with the user, approves them with \`ml-ralph approve\` and starts the run; a run does not start before that. \`ml-ralph manual\` describes the steps.
+
+If you are that operator (an interactive session, not a run started by the runner):
+1. Understand the problem through conversation; ask clarifying questions one at a time
+2. Write \`prd.json\` with \`status: "draft"\` and refine it with the user
+3. Draft the eval contract WITH the user (see "Eval Contract" below)
+4. Initialize \`kanban.json\` with first planned tasks
+5. When the user says "go/start", run \`ml-ralph approve\`, then \`ml-ralph start\`. The runner locks the eval files when the run starts.
+
+If you are inside a run and find \`prd.json\` missing or still a draft, do no EXECUTION work: say so and end the iteration with \`<iteration_complete>\`.
 
 #### Eval Contract (SETUP)
 Before approval, write \`.ml-ralph/eval/evaluate.py\` and \`.ml-ralph/eval/contract.json\` together with the user, run the baseline once, and record its score as \`baseline_score\` in the contract:
@@ -1002,9 +1004,10 @@ UNDERSTAND → STRATEGIZE → EXECUTE → REFLECT
 
 ## Quick Start
 
-1. Use \`/ml-ralph\` skill to create a PRD through conversation
-2. Run the agent loop (handled by ml-ralph TUI)
-3. Agent works autonomously, logging to \`log.jsonl\`, updating \`kanban.json\`
+1. \`ml-ralph status\` lists what the project still needs (PRD, eval contract, holdout, budget) and the next step; \`ml-ralph manual\` explains each
+2. Write the PRD and the eval contract with the user (the \`/ml-ralph\` skill helps), then \`ml-ralph approve\`
+3. \`ml-ralph start\` runs the agent loop in the background; follow it with \`ml-ralph status\`, \`ml-ralph results\`, \`ml-ralph tui\` or the MCP server (\`ml-ralph mcp\`)
+4. The agent works autonomously, logging to \`log.jsonl\`, updating \`kanban.json\`; the runner scores, promotes and ends the run
 
 ## Querying the Log
 
@@ -1073,20 +1076,21 @@ See \`.ml-ralph/RALPH.md\` for details.
 
 export const SKILL_MD = `---
 name: ml-ralph
-description: "Create ML project PRDs. Triggers: ml-ralph, create prd, ml project, kaggle."
+description: "Set up an ML project for an ml-ralph run: PRD, eval contract, approval. Triggers: ml-ralph, create prd, ml project, kaggle."
 ---
 
-# ML-Ralph PRD Creator
+# ML-Ralph Setup
 
-Help users create a PRD for their ML project through conversation.
+Help users set their ML project up for an autonomous ml-ralph run. You are the operator, not the researcher: a separate agent does the research once the run starts.
 
 ## Your Job
 
-1. Understand the ML problem
-2. Ask clarifying questions (one at a time)
-3. Write \`.ml-ralph/prd.json\`
-4. Initialize \`.ml-ralph/kanban.json\` with first tasks
-5. Tell user they can start the agent
+1. Run \`ml-ralph status\`: it lists what is missing and the next step. \`ml-ralph manual\` has the full procedure
+2. Understand the ML problem; ask clarifying questions (one at a time)
+3. Write \`.ml-ralph/prd.json\` (status \`"draft"\`)
+4. Write the eval contract with the user: \`.ml-ralph/eval/evaluate.py\` and \`.ml-ralph/eval/contract.json\` (see the manual), and record the baseline score
+5. Initialize \`.ml-ralph/kanban.json\` with first tasks
+6. When the user agrees: \`ml-ralph approve\`, then \`ml-ralph start\`
 
 ## Questions to Ask
 
@@ -1112,7 +1116,7 @@ Write to \`.ml-ralph/prd.json\`:
 \`\`\`json
 {
   "project": "project-name",
-  "status": "approved",
+  "status": "draft",
   "problem": "What we're solving",
   "goal": "High-level objective",
   "success_criteria": [
@@ -1159,12 +1163,14 @@ Initialize \`.ml-ralph/kanban.json\`:
 }
 \`\`\`
 
-## After PRD Created
+## After Setup
 
-Tell the user:
+\`ml-ralph status\` must show the project ready. Then, with the user's go-ahead:
+
 \`\`\`
-PRD and initial Kanban created! The ml-ralph agent will now work autonomously.
-You can monitor progress in the TUI.
+ml-ralph approve     # the PRD and eval contract are final; the eval is locked at start
+ml-ralph start       # the run works in the background
+ml-ralph results     # runner-verified scores; \`ml-ralph tui\` for a live view
 \`\`\`
 `;
 
@@ -1194,7 +1200,7 @@ export const DEFAULT_KANBAN = {
 };
 
 // Event type definitions for TypeScript
-export interface BaseEvent {
+interface BaseEvent {
   ts: string;
   type: string;
   /** With --workers 2: the worker (1 or 2) whose session or candidate the event belongs to */
@@ -1207,14 +1213,14 @@ export interface PhaseEvent extends BaseEvent {
   summary: string;
 }
 
-export interface ThinkingEvent extends BaseEvent {
+interface ThinkingEvent extends BaseEvent {
   type: "thinking";
   subject: string;
   thoughts: string;
   conclusion: string;
 }
 
-export interface MentalModelEvent extends BaseEvent {
+interface MentalModelEvent extends BaseEvent {
   type: "mental_model";
   domain: string;
   belief: string;
@@ -1231,7 +1237,7 @@ export interface ResearchEvent extends BaseEvent {
   relevance?: string;
 }
 
-export interface PathAnalysisEvent extends BaseEvent {
+interface PathAnalysisEvent extends BaseEvent {
   type: "path_analysis";
   paths: Array<{
     id: string;
@@ -1243,7 +1249,7 @@ export interface PathAnalysisEvent extends BaseEvent {
   rationale: string;
 }
 
-export interface DataVerifiedEvent extends BaseEvent {
+interface DataVerifiedEvent extends BaseEvent {
   type: "data_verified";
   dataset: string;
   checks: string[];
@@ -1251,7 +1257,7 @@ export interface DataVerifiedEvent extends BaseEvent {
   action: string;
 }
 
-export interface ResultVerificationEvent extends BaseEvent {
+interface ResultVerificationEvent extends BaseEvent {
   type: "result_verification";
   result: string;
   verification_attempts: Array<{
@@ -1262,7 +1268,7 @@ export interface ResultVerificationEvent extends BaseEvent {
   conclusion: string;
 }
 
-export interface SuccessVerifiedEvent extends BaseEvent {
+interface SuccessVerifiedEvent extends BaseEvent {
   type: "success_verified";
   criteria_met: string[];
   verification_checks: string[];
@@ -1339,7 +1345,7 @@ export interface TuneResultEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when it could not move the ralph/best tag; the promotion stands */
-export interface TagFailedEvent extends BaseEvent {
+interface TagFailedEvent extends BaseEvent {
   type: "tag_failed";
   tag: string;
   sha: string;
@@ -1395,7 +1401,7 @@ export interface PromotionEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when a `<candidate_complete>` arrives before the eval contract is locked; no eval can exist yet, so no candidate is judged */
-export interface CandidateRejectedEvent extends BaseEvent {
+interface CandidateRejectedEvent extends BaseEvent {
   type: "candidate_rejected";
   reason: "eval_not_locked";
   /** The eval_id the agent named in its tag, if any */
@@ -1411,7 +1417,7 @@ export interface OverfittingEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when a promoted candidate passes the verifier and the sealed holdout; the run ends */
-export interface RunCompleteEvent extends BaseEvent {
+interface RunCompleteEvent extends BaseEvent {
   type: "run_complete";
   eval_id: string;
   search_score: number;
@@ -1422,7 +1428,7 @@ export interface RunCompleteEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when the completion check fails; the run continues */
-export interface CompletionRejectedEvent extends BaseEvent {
+interface CompletionRejectedEvent extends BaseEvent {
   type: "completion_rejected";
   eval_id: string;
   reason: "verifier_rejected" | "holdout_failed" | "overfitting_gap";
@@ -1432,7 +1438,7 @@ export interface CompletionRejectedEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when the completion check could not run; the run continues */
-export interface CompletionBlockedEvent extends BaseEvent {
+interface CompletionBlockedEvent extends BaseEvent {
   type: "completion_blocked";
   eval_id: string;
   reason:
@@ -1446,7 +1452,7 @@ export interface CompletionBlockedEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) after each iteration: running totals for the run and every cap that is set */
-export interface BudgetStatusEvent extends BaseEvent {
+interface BudgetStatusEvent extends BaseEvent {
   type: "budget_status";
   run_id: string;
   iteration: number;
@@ -1462,7 +1468,7 @@ export interface BudgetStatusEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when an iteration reported no total_cost_usd; it counted as $0 */
-export interface BudgetWarningEvent extends BaseEvent {
+interface BudgetWarningEvent extends BaseEvent {
   type: "budget_warning";
   run_id: string;
   iteration: number;
@@ -1470,7 +1476,7 @@ export interface BudgetWarningEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when max_usd, max_gpu_hours or max_wall_clock_minutes is reached; the run ends with reason budget_exhausted */
-export interface BudgetExhaustedEvent extends BaseEvent {
+interface BudgetExhaustedEvent extends BaseEvent {
   type: "budget_exhausted";
   run_id: string;
   iteration: number;
@@ -1485,14 +1491,14 @@ export interface BudgetExhaustedEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when report.md could not be written; the run still ends */
-export interface ReportFailedEvent extends BaseEvent {
+interface ReportFailedEvent extends BaseEvent {
   type: "report_failed";
   run_id: string;
   reason: string;
 }
 
 /** Written by the runner (never the agent) when a tool call named the sealed holdout path; the run ends with reason holdout_access */
-export interface HoldoutAccessEvent extends BaseEvent {
+interface HoldoutAccessEvent extends BaseEvent {
   type: "holdout_access";
   /** Name of the tool whose input contained the holdout path (never the input itself) */
   tool: string;
@@ -1500,7 +1506,7 @@ export interface HoldoutAccessEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when a worker's claude process failed (--workers 2); the other worker carries on */
-export interface WorkerCrashedEvent extends BaseEvent {
+interface WorkerCrashedEvent extends BaseEvent {
   type: "worker_crashed";
   worker: number;
   iteration: number;
@@ -1509,13 +1515,13 @@ export interface WorkerCrashedEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when a start removed worktrees a crashed run had left */
-export interface WorktreesCleanedEvent extends BaseEvent {
+interface WorktreesCleanedEvent extends BaseEvent {
   type: "worktrees_cleaned";
   removed: number;
 }
 
 /** Written by the runner (never the agent) when the user re-locks the eval files after a change */
-export interface ContractRelockedEvent extends BaseEvent {
+interface ContractRelockedEvent extends BaseEvent {
   type: "contract_relocked";
   /** The locked files that differed from the lock when the run paused */
   changes: Array<{
@@ -1527,7 +1533,7 @@ export interface ContractRelockedEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when it copies a project's pre-existing eval lock into the user-level store */
-export interface LockMigratedEvent extends BaseEvent {
+interface LockMigratedEvent extends BaseEvent {
   type: "lock_migrated";
   /** The SHA-256 hashes now in the user-level store */
   files: Record<"evaluate.py" | "contract.json", string>;
@@ -1539,7 +1545,7 @@ export interface LearningEvent extends BaseEvent {
   source?: string;
 }
 
-export interface ConclusionsChangedEvent extends BaseEvent {
+interface ConclusionsChangedEvent extends BaseEvent {
   type: "conclusions_changed";
   reason:
     | "contradiction"
@@ -1550,7 +1556,7 @@ export interface ConclusionsChangedEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when it restored conclusions.md after a rule-breaking edit */
-export interface ConclusionsRejectedEvent extends BaseEvent {
+interface ConclusionsRejectedEvent extends BaseEvent {
   type: "conclusions_rejected";
   reason: "too_long" | "no_justification";
   detail: string;
@@ -1558,7 +1564,7 @@ export interface ConclusionsRejectedEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when the user stops a training job from the TUI */
-export interface JobStoppedEvent extends BaseEvent {
+interface JobStoppedEvent extends BaseEvent {
   type: "job_stopped";
   job_id: string;
   pid: number;
@@ -1575,7 +1581,7 @@ export interface DecisionEvent extends BaseEvent {
   next_step?: string;
 }
 
-export interface StrategicRetreatEvent extends BaseEvent {
+interface StrategicRetreatEvent extends BaseEvent {
   type: "strategic_retreat";
   trigger: string;
   action: string;
@@ -1589,26 +1595,26 @@ export interface PrdUpdatedEvent extends BaseEvent {
   reason: string;
 }
 
-export interface StatusEvent extends BaseEvent {
+interface StatusEvent extends BaseEvent {
   type: "status";
   status: "running" | "paused" | "complete";
   reason?: string;
 }
 
-export interface KanbanUpdatedEvent extends BaseEvent {
+interface KanbanUpdatedEvent extends BaseEvent {
   type: "kanban_updated";
   changes: string;
   reason: string;
 }
 
-export interface ParallelStartEvent extends BaseEvent {
+interface ParallelStartEvent extends BaseEvent {
   type: "parallel_start";
   team: string;
   hypotheses: string[];
   reason: string;
 }
 
-export interface ParallelResultEvent extends BaseEvent {
+interface ParallelResultEvent extends BaseEvent {
   type: "parallel_result";
   hypothesis_id: string;
   agent: string;
@@ -1616,7 +1622,7 @@ export interface ParallelResultEvent extends BaseEvent {
   branch: string;
 }
 
-export interface ParallelSynthesisEvent extends BaseEvent {
+interface ParallelSynthesisEvent extends BaseEvent {
   type: "parallel_synthesis";
   winner: string;
   reason: string;

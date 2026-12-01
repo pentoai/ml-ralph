@@ -114,7 +114,8 @@ describe("ml-ralph eval CLI", () => {
     const r = await evalCli();
     expect(r.code).toBe(0);
     const [id] = await evalIds();
-    expect((await metricsOf(id!)).sha).toBe(head);
+    if (!id) throw new Error("expected an eval id");
+    expect((await metricsOf(id)).sha).toBe(head);
     expect((await events()).find((e) => e.type === "eval")?.sha).toBe(head);
   });
 
@@ -134,7 +135,8 @@ describe("ml-ralph eval CLI", () => {
     expect(r.code).toBe(0);
     expect(r.stderr).toContain("warning: not a git repository");
     const [id] = await evalIds();
-    const metrics = await metricsOf(id!);
+    if (!id) throw new Error("expected an eval id");
+    const metrics = await metricsOf(id);
     expect(metrics.sha).toBeNull();
     expect(metrics.status).toBe("ok");
   });
@@ -164,11 +166,13 @@ describe("promotion tags ralph/best", () => {
     const r = await evalCli();
     expect(r.code).toBe(0);
     const [id] = await evalIds();
-    const lock = (await readEvalLock(dir))!;
+    if (!id) throw new Error("expected an eval id");
+    const lock = await readEvalLock(dir);
+    if (!lock) throw new Error("expected an eval lock");
     const decision = await judgeCandidate(
       {
         projectPath: dir,
-        claimedEvalId: id!,
+        claimedEvalId: id,
         iterationStartedAt: started,
         lockedFiles: lock.files,
       },
@@ -193,8 +197,10 @@ describe("promotion tags ralph/best", () => {
       )
     )
       .sort((a, b) => a[1].localeCompare(b[1]))
-      .at(-1)![0];
-    const lock = (await readEvalLock(dir))!;
+      .at(-1)?.[0];
+    if (!newest) throw new Error("expected an eval");
+    const lock = await readEvalLock(dir);
+    if (!lock) throw new Error("expected an eval lock");
     // Not better than the incumbent by more than noise (same score) -> rejected, tag stays on v2
     const second = await judgeCandidate(
       {

@@ -15,10 +15,10 @@ import {
 import { readLogFile } from "./log-parser.ts";
 import type { VerifierVerdictEvent } from "./templates.ts";
 
-export const DEFAULT_RECENT_EVENTS = 50;
-export const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
+const DEFAULT_RECENT_EVENTS = 50;
+const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 /** Time between SIGTERM and SIGKILL when the verifier times out */
-export const DEFAULT_KILL_GRACE_MS = 5000;
+const DEFAULT_KILL_GRACE_MS = 5000;
 const MAX_DIFF_CHARS = 120_000;
 const MAX_FEEDBACK_REASON_CHARS = 200;
 
@@ -112,7 +112,7 @@ export function buildVerifierArgs(
  * Build the verifier prompt. The diff, contract and log are agent-controlled
  * data, so the prompt says to treat them as evidence, not instructions.
  */
-export function buildVerifierPrompt(input: {
+function buildVerifierPrompt(input: {
   diff: string;
   contract: string;
   hypothesis: VerifyCandidateOptions["hypothesis"];
@@ -288,7 +288,9 @@ export async function runClaude(
     proc.exited,
   ]);
   // Losing the race below leaves `collect` pending; it must not reject unhandled
-  collect.catch(() => {});
+  collect.catch(() => {
+    // nothing to do: this only marks a late rejection as handled
+  });
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<"timeout">((resolve) => {

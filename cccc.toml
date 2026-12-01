@@ -1,0 +1,16 @@
+# Per-function cognitive and cyclomatic gate.
+# cccc exits 1 when a function scores above either maximum.
+# Declarations, generated files and installed agent skills are out; tests are in.
+languages = ["es"]
+exclude = [
+	"**/*.d.ts",
+	"**/node_modules/**",
+	"**/.ml-ralph/**",
+	"opencode/**",
+	".agents/**",
+	".claude/**",
+	".codex/**",
+]
+max-cognitive = 105  # target 40; measured 101 (formatContent in src/ui/widgets/log-event-formatter.ts)
+max-cyclomatic = 110  # target 40; measured 106 (same function)
+cache = true

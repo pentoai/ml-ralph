@@ -17,7 +17,7 @@ import {
   runClaude,
 } from "./verifier.ts";
 
-export const CRITIQUE_TIMEOUT_MS = 120_000;
+const CRITIQUE_TIMEOUT_MS = 120_000;
 const KILL_GRACE_MS = 5000;
 const MAX_REASON_CHARS = 200;
 export const THRESHOLD_KEY = "critique_threshold_minutes";
@@ -136,7 +136,7 @@ const oneLine = (text: string): string => {
 };
 
 /** Build the critique prompt. Everything in <data> is agent-written, so it is evidence only */
-export function buildCritiquePrompt(input: {
+function buildCritiquePrompt(input: {
   hypothesisId: string;
   claim: string;
   rubrics: string[];
@@ -173,7 +173,7 @@ ${input.kanban || "(missing)"}
 }
 
 /** Extract {verdict, reason} from the model's reply; null when it is not a usable verdict */
-export function parseCritique(
+function parseCritique(
   text: string,
 ): { verdict: "approve" | "reject"; reason: string } | null {
   const candidates = [text.trim()];

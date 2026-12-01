@@ -22,8 +22,8 @@ import { findProjectDir } from "./log-command.ts";
 import type { CommandWrapper } from "./sandbox.ts";
 
 /** Milliseconds between SIGTERM and SIGKILL when stopping a job */
-export const KILL_GRACE_MS = 10_000;
-export const LOG_TAIL_LINES = 50;
+const KILL_GRACE_MS = 10_000;
+const LOG_TAIL_LINES = 50;
 
 const activePath = (projectDir: string) =>
   join(projectDir, ".ml-ralph", "runs", "active.json");
@@ -69,10 +69,7 @@ async function updateActiveJobs(
   }
 }
 
-export async function removeActiveJob(
-  projectDir: string,
-  id: string,
-): Promise<void> {
+async function removeActiveJob(projectDir: string, id: string): Promise<void> {
   await updateActiveJobs(projectDir, (jobs) => jobs.filter((j) => j.id !== id));
 }
 
@@ -382,7 +379,9 @@ export async function runJobCommand(
   const heartbeat = ledger
     ? setInterval(() => {
         ledger.last_seen = Date.now();
-        void writeGpuJob(projectDir, ledger).catch(() => {});
+        void writeGpuJob(projectDir, ledger).catch(() => {
+          // best effort: the next heartbeat writes the ledger again
+        });
       }, HEARTBEAT_MS)
     : null;
   await updateActiveJobs(projectDir, (jobs) => [
@@ -409,7 +408,9 @@ export async function runJobCommand(
         ...ledger,
         last_seen: endedAt,
         ended_at: endedAt,
-      }).catch(() => {});
+      }).catch(() => {
+        // best effort: a stale ledger entry is pruned later
+      });
     }
     await new Promise<void>((resolve) => log.end(resolve));
     if (options.detach) await writeFile(`${logPath}.exit`, `${code}\n`);

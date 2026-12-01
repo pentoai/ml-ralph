@@ -130,11 +130,15 @@ describe("runner conclusions", () => {
     );
 
   test("start creates an empty conclusions.md when missing and keeps an existing one", async () => {
-    await makeRunner(async () => {}, 1).start();
+    await makeRunner(async () => {
+      // an iteration that does nothing
+    }, 1).start();
     expect(await conclusions()).toBe("");
 
     await Bun.write(join(dir, ".ml-ralph/conclusions.md"), "keep me");
-    await makeRunner(async () => {}, 1).start();
+    await makeRunner(async () => {
+      // an iteration that does nothing
+    }, 1).start();
     expect(await conclusions()).toBe("keep me");
   });
 
@@ -194,7 +198,9 @@ describe("runner conclusions", () => {
     for (let n = 1; n <= 40; n++) {
       await append({ type: "learning", insight: `ev-${n}-`, source: "s" });
     }
-    const runner = makeRunner(async () => {}, 1);
+    const runner = makeRunner(async () => {
+      // an iteration that does nothing
+    }, 1);
     const prompt = await runner.buildPrompt();
     expect(prompt).toContain("CLAIM-XYZ");
     expect(prompt).toContain("ev-40-");
@@ -216,7 +222,9 @@ describe("runner conclusions", () => {
       join(dir, ".ml-ralph/conclusions.md"),
       "claim ".repeat(100),
     );
-    const runner = makeRunner(async () => {}, 1);
+    const runner = makeRunner(async () => {
+      // an iteration that does nothing
+    }, 1);
     const sizeAfter = async (iteration: number) => {
       await Bun.write(logPath(), "");
       // ~8 events per iteration, as a real iteration logs several

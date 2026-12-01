@@ -1,10 +1,23 @@
 /**
- * Log Event Formatter - converts RalphEvents into Activity items
- * for display in the ActivityFeed.
+ * Log Event Formatter - converts RalphEvents into the lines of the
+ * TUI's research log.
  */
 
 import type { RalphEvent } from "../../infrastructure/ralph/templates.ts";
-import type { Activity } from "./activity-aggregator.ts";
+
+/** One line of the research log, ready to draw */
+export interface Activity {
+  id: string;
+  type: "log_event";
+  status: "success";
+  content: string;
+  logEventType: string;
+  logEventColor: string;
+  logEventIcon: string;
+  logEventDim: boolean;
+  startedAt: number;
+  completedAt: number;
+}
 
 export interface LogEventStyle {
   icon: string;
@@ -33,6 +46,23 @@ export const EVENT_STYLES: Record<string, LogEventStyle> = {
   parallel_start: { icon: ">", color: "accentPurple" },
   parallel_result: { icon: "<", color: "accentGreen" },
   parallel_synthesis: { icon: "&", color: "accentCyan" },
+  // Written by the runner: these are the verified facts of a run
+  eval: { icon: "#", color: "accentBlue" },
+  promotion: { icon: "^", color: "accentGreen" },
+  verifier_verdict: { icon: "v", color: "accentPurple" },
+  critique_verdict: { icon: "v", color: "accentPurple" },
+  tune_result: { icon: "#", color: "accentBlue" },
+  run_complete: { icon: "$", color: "accentGreen" },
+  completion_rejected: { icon: "x", color: "accentYellow" },
+  completion_blocked: { icon: "x", color: "accentYellow" },
+  candidate_rejected: { icon: "x", color: "accentYellow" },
+  budget_exhausted: { icon: "!", color: "accentRed" },
+  holdout_access: { icon: "!", color: "accentRed" },
+  job_stopped: { icon: "x", color: "accentYellow" },
+  conclusions_changed: { icon: "C", color: "accentCyan" },
+  conclusions_rejected: { icon: "x", color: "accentYellow" },
+  contract_relocked: { icon: "!", color: "accentYellow" },
+  worker_crashed: { icon: "!", color: "accentRed" },
 };
 
 const ANSI_SEQUENCE =
@@ -111,12 +141,12 @@ function primaryMetric(metrics: Record<string, unknown>): string {
 function formatContent(event: RalphEvent): string {
   try {
     const e = event as unknown as Record<string, unknown>;
-    switch (event.type) {
+    switch (event.type as string) {
       case "phase":
         return `${e.phase ?? "?"} ${e.summary ?? ""}`;
 
       case "hypothesis":
-        return `${e.id ?? "?"}: ${e.hypothesis ?? ""}`;
+        return `${e.id ?? "?"}: ${e.hypothesis ?? e.claim ?? ""}`;
 
       case "experiment": {
         const metrics = (e.metrics ?? {}) as Record<string, unknown>;
@@ -214,6 +244,45 @@ function formatContent(event: RalphEvent): string {
 
       case "parallel_synthesis":
         return `Winner: ${e.winner ?? "?"} - ${e.reason ?? ""}`;
+
+      case "eval": {
+        const what = String(e.candidate ?? e.eval_id ?? "");
+        if (e.status !== "ok" || typeof e.mean !== "number") {
+          return `${what} failed${e.reason ? `: ${e.reason}` : ""}`;
+        }
+        const std = typeof e.std === "number" ? ` +/- ${e.std.toFixed(4)}` : "";
+        return `${what} scored ${e.mean.toFixed(4)}${std}`;
+      }
+
+      case "promotion":
+        return `${e.verdict ?? "?"}: ${e.reason ?? ""}`;
+
+      case "verifier_verdict":
+      case "critique_verdict":
+        return `${e.verdict ?? "?"}${e.reason ? ` - ${e.reason}` : ""}`;
+
+      case "run_complete":
+        return `search ${e.search_score ?? "?"}, holdout ${e.holdout_score ?? "?"}`;
+
+      case "completion_rejected":
+      case "completion_blocked":
+      case "candidate_rejected":
+        return String(e.reason ?? "");
+
+      case "budget_exhausted":
+        return `cap reached: ${e.cap ?? "?"}`;
+
+      case "job_stopped":
+        return `${e.job_id ?? "?"}: ${e.message ?? e.outcome ?? ""}`;
+
+      case "conclusions_changed":
+        return `${e.reason ?? ""}: ${e.summary ?? ""}`;
+
+      case "conclusions_rejected":
+        return String(e.reason ?? "");
+
+      case "worker_crashed":
+        return `worker ${e.worker ?? "?"}: ${e.error ?? ""}`;
 
       default:
         return String(e.type ?? "event");

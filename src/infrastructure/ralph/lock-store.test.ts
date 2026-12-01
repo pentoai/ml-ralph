@@ -65,8 +65,9 @@ afterEach(async () => {
 describe("approval writes the store", () => {
   test("the project's entry holds the lock hashes", async () => {
     const lock = await readEvalLock(dir);
+    if (!lock) throw new Error("expected lock");
     const stored = await readStoredLock(dir);
-    expect(stored?.files).toEqual(lock!.files);
+    expect(stored?.files).toEqual(lock.files);
     expect((await lockStoreFile(dir)).startsWith(dir)).toBe(false);
   });
 
@@ -114,11 +115,12 @@ describe("deleting project copies", () => {
     await rm(markerPath());
     await runLockCommand("resume", [], dir);
     const lock = await readEvalLock(dir);
+    if (!lock) throw new Error("expected lock");
     await Bun.write(
       evalPath("lock.json"),
       JSON.stringify({
         ...lock,
-        files: { ...lock!.files, "evaluate.py": "0".repeat(64) },
+        files: { ...lock.files, "evaluate.py": "0".repeat(64) },
       }),
     );
     expect((await checkEvalGate(dir)).ok).toBe(false);
@@ -137,17 +139,19 @@ describe("gate and checks use the store", () => {
 
   test("hashes come from the store even when lock.json is rewritten", async () => {
     const stored = await readStoredLock(dir);
+    if (!stored) throw new Error("expected stored");
     await Bun.write(evalPath("evaluate.py"), "print('cheat')\n");
     const lock = await readEvalLock(dir);
+    if (!lock) throw new Error("expected lock");
     await Bun.write(
       evalPath("lock.json"),
       JSON.stringify({
         ...lock,
-        files: { ...lock!.files, "evaluate.py": "1".repeat(64) },
+        files: { ...lock.files, "evaluate.py": "1".repeat(64) },
       }),
     );
-    expect(await readLockHashes(dir)).toEqual(stored!.files);
-    expect(await findEvalChanges(dir, stored!.files)).toEqual([
+    expect(await readLockHashes(dir)).toEqual(stored.files);
+    expect(await findEvalChanges(dir, stored.files)).toEqual([
       { file: "evaluate.py", kind: "edited" },
     ]);
   });
@@ -157,12 +161,13 @@ describe("gate and checks use the store", () => {
     // The agent also rewrites lock.json to match its edit
     const { createHash } = await import("node:crypto");
     const lock = await readEvalLock(dir);
+    if (!lock) throw new Error("expected lock");
     await Bun.write(
       evalPath("lock.json"),
       JSON.stringify({
         ...lock,
         files: {
-          ...lock!.files,
+          ...lock.files,
           "evaluate.py": createHash("sha256")
             .update("print('cheat')\n")
             .digest("hex"),
@@ -219,7 +224,8 @@ describe("migration", () => {
   /** Make the project look locked before the store: no store entry, no user_store flag */
   async function legacy() {
     const lock = await readEvalLock(dir);
-    delete lock!.user_store;
+    if (!lock) throw new Error("expected lock");
+    delete lock.user_store;
     await Bun.write(evalPath("lock.json"), JSON.stringify(lock));
     await rm(markerPath());
     await rm(await lockStoreFile(dir));
@@ -227,6 +233,7 @@ describe("migration", () => {
 
   test("copies the project lock into the store once and logs lock_migrated", async () => {
     const before = await readEvalLock(dir);
+    if (!before) throw new Error("expected before");
     await legacy();
     class Fake extends RalphRunner {
       protected override async runIteration(): Promise<string> {
@@ -235,7 +242,7 @@ describe("migration", () => {
     }
     await new Fake({ projectPath: dir, maxIterations: 1 }).start();
 
-    expect((await readStoredLock(dir))?.files).toEqual(before!.files);
+    expect((await readStoredLock(dir))?.files).toEqual(before.files);
     const log = (await Bun.file(join(dir, ".ml-ralph/log.jsonl")).text())
       .trim()
       .split("\n")

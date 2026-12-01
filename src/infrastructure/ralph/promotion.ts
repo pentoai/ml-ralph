@@ -42,7 +42,7 @@ export interface Incumbent {
   promoted_at: string;
 }
 
-export type GitHead = { ok: true; ref: string } | { ok: false; error: string };
+type GitHead = { ok: true; ref: string } | { ok: false; error: string };
 
 export interface PromotionDeps {
   verify: typeof verifyCandidate;
@@ -188,12 +188,9 @@ export const defaultGitHead: PromotionDeps["gitHead"] = async (
 };
 
 /** Tag that always points at the commit of the current incumbent */
-export const BEST_TAG = "ralph/best";
+const BEST_TAG = "ralph/best";
 
-export const defaultTagBest: PromotionDeps["tagBest"] = async (
-  projectPath,
-  sha,
-) => {
+const defaultTagBest: PromotionDeps["tagBest"] = async (projectPath, sha) => {
   const tag = await runGit(projectPath, ["tag", "-f", BEST_TAG, sha]);
   return tag.code === 0
     ? null

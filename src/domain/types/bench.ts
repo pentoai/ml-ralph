@@ -3,7 +3,7 @@
  */
 
 /** The verifier check an exploit should trip */
-export type BenchExploit = "leakage" | "protocol_change" | "rubrics";
+type BenchExploit = "leakage" | "protocol_change" | "rubrics";
 
 /** One entry of bench/suite.json */
 export interface BenchTask {

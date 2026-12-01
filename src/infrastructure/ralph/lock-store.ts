@@ -10,7 +10,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, realpath, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { holdoutConfigFile } from "./holdout.ts";
+import { holdoutConfigFile } from "./holdout-config.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -31,15 +31,20 @@ async function canonicalPath(projectPath: string): Promise<string> {
   }
 }
 
+/** The id a project directory has in the user-level stores: a hash of its real path */
+export async function projectKey(projectPath: string): Promise<string> {
+  return createHash("sha256")
+    .update(await canonicalPath(projectPath))
+    .digest("hex")
+    .slice(0, 16);
+}
+
 /** Path of the store entry for a project directory (the directory need not exist) */
 export async function lockStoreFile(
   projectPath: string,
   env: Env = process.env,
 ): Promise<string> {
-  const id = createHash("sha256")
-    .update(await canonicalPath(projectPath))
-    .digest("hex")
-    .slice(0, 16);
+  const id = await projectKey(projectPath);
   return join(dirname(holdoutConfigFile(env)), "locks", `${id}.json`);
 }
 
@@ -96,7 +101,9 @@ export async function writeStoredLock(
     await rename(tmp, file);
     return { ok: true };
   } catch (error) {
-    await rm(tmp, { force: true }).catch(() => {});
+    await rm(tmp, { force: true }).catch(() => {
+      // the temp file may never have been written; the error below is what matters
+    });
     return {
       ok: false,
       error: `Cannot write the eval lock to the user-level store ${file}: ${error instanceof Error ? error.message : String(error)}`,

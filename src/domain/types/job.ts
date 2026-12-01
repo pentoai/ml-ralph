@@ -4,7 +4,7 @@
 
 import type { JobStatus } from "./enums.ts";
 
-export interface JobMetrics {
+interface JobMetrics {
   epoch?: number;
   step?: number;
   [key: string]: number | undefined;
@@ -38,22 +38,4 @@ export interface TrainingJob {
   // Cached metrics (from W&B)
   latestMetrics?: JobMetrics;
   lastMetricsUpdate?: string; // ISO timestamp
-}
-
-/**
- * Create a new training job
- */
-export function createTrainingJob(
-  partial: Pick<
-    TrainingJob,
-    "storyId" | "experimentId" | "pid" | "command" | "logPath"
-  > &
-    Partial<Pick<TrainingJob, "wandbRunId" | "wandbUrl">>,
-): TrainingJob {
-  return {
-    ...partial,
-    id: `job_${Date.now()}`,
-    startedAt: new Date().toISOString(),
-    status: "running",
-  };
 }

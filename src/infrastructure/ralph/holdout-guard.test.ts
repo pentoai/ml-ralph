@@ -117,7 +117,7 @@ describe("parseStreamLine with a holdout configured", () => {
     expect(
       flagged(JSON.stringify({ type: "system", cwd: HOLDOUT })),
     ).toBeUndefined();
-    expect(flagged("not json " + HOLDOUT)).toBeUndefined();
+    expect(flagged(`not json ${HOLDOUT}`)).toBeUndefined();
   });
 
   test("the first matching block of several is the one named", () => {
@@ -424,7 +424,9 @@ ${hang ? "exec sleep 60" : "exit 0"}
   test("stop() also kills what claude started", async () => {
     await stubClaude([], true, true);
     const runner = new RalphRunner({ projectPath: dir, maxIterations: 1 });
-    const started = runner.start().catch(() => {});
+    const started = runner.start().catch(() => {
+      // the test checks the outcome below, not how start() settles
+    });
     const child = await waitForChildPid();
     expect((await Bun.$`ps -o stat= -p ${child}`.text()).trim()).not.toBe("");
     runner.stop();
@@ -503,6 +505,7 @@ describe("home, glob and directory forms", () => {
   test.each([
     ["~/sealed/holdout.csv", "tilde"],
     ["$HOME/sealed/holdout.csv", "$HOME"],
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the literal shell spelling ${HOME} is the input under test
     ["${HOME}/sealed/holdout.csv", "${HOME}"],
   ])("%s expands to the holdout path (%s)", (spelling) => {
     expect(flagged(`cat ${spelling}`)).toEqual({ toolName: "Bash" });
