@@ -1,7 +1,7 @@
 {
   "name": "@pentoai/ml-ralph",
-  "version": "0.4.29",
-  "description": "Autonomous ML engineering agent with TUI",
+  "version": "0.4.30",
+  "description": "Autonomous ML research loop with runner-verified results; operate it from the CLI, over MCP or in a TUI",
   "module": "src/index.tsx",
   "type": "module",
   "bin": {
@@ -19,12 +19,21 @@
   ],
   "scripts": {
     "dev": "bun run src/index.tsx",
-    "typecheck": "bunx tsc --noEmit",
-    "test": "bun test",
-    "lint": "bunx @biomejs/biome check --write .",
-    "lint:ci": "bunx @biomejs/biome check .",
-    "check": "bun run lint:ci && bun run typecheck",
-    "prepare": "husky"
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "lint:unused": "KNIP_DISABLE_RAW_TRANSFER=1 knip",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test --coverage && bun scripts/coverage-check.ts",
+    "metrics:fta": "fta . --config-path fta.json",
+    "metrics:jscpd": "jscpd .",
+    "metrics:cccc": "bun scripts/cccc-check.ts",
+    "metrics:ratchet": "bun scripts/metrics-ratchet.ts",
+    "metrics:deps": "depcruise src --config .dependency-cruiser.cjs",
+    "metrics:check": "bun run metrics:fta --output-limit 10 && bun run metrics:jscpd && bun run metrics:cccc",
+    "check": "bun run lint && bun run typecheck",
+    "verify": "bun run lint && bun run typecheck && bun run test && bun run metrics:check && bun run metrics:deps && bun run lint:unused",
+    "prepare": "husky && bun scripts/cccc-install.ts",
+    "skills:install": "skills experimental_install --frozen-lockfile -a claude-code"
   },
   "publishConfig": {
     "access": "public"
@@ -35,20 +44,30 @@
   },
   "author": "pentoai",
   "license": "MIT",
+  "packageManager": "bun@1.4.5",
+  "lint-staged": {
+    "*.{js,jsx,ts,tsx,mjs,cjs,json,jsonc,css}": "biome check --write --no-errors-on-unmatched --files-ignore-unknown=true"
+  },
   "devDependencies": {
     "@biomejs/biome": "^2.6.4",
-    "@types/asciichart": "^1.5.8",
+    "@modelcontextprotocol/client": "^2.4.0",
     "@types/bun": "^1.4.4",
     "@types/react": "^19.3.0",
+    "dependency-cruiser": "18.9.0",
+    "fta-cli": "3.1.0",
     "husky": "^9.1.7",
+    "jscpd": "5.4.3",
+    "knip": "6.49.0",
+    "lint-staged": "17.6.3",
     "react-devtools-core": "^7.0.1",
+    "skills": "1.9.1",
     "typescript": "^6.0.3"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "^2.4.0",
     "@opentui/core": "^0.1.107",
     "@opentui/react": "^0.1.107",
-    "asciichart": "^1.5.25",
     "react": "^19.3.1",
-    "zustand": "^5.0.16"
+    "zod": "^4.2.0"
   }
 }

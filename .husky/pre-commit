@@ -1,1 +1,9 @@
-bunx @biomejs/biome check --write --unsafe --staged --no-errors-on-unmatched . && bun run typecheck
+bunx lint-staged
+bun run typecheck
+# git exports GIT_INDEX_FILE and friends to hooks; the tests build their own temp repos
+# with git (worktrees, e2e), which must not inherit them.
+(unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_COMMON_DIR; bun run test)
+# FTA, jscpd and cccc: maintainability, duplication and per-function complexity.
+bun run metrics:check
+# dependency-cruiser: circular imports and layer violations.
+bun run metrics:deps

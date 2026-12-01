@@ -1,0 +1,47 @@
+name: verify
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # release.yml calls this workflow to gate publishing.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Only a superseded pull request run is cancelled; a run on main always finishes, so a
+  # cancelled run there was stopped by a person, not replaced by a newer one.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # jscpd builds its baseline from origin/main, so the history must be present.
+          fetch-depth: 0
+
+      # Reads the Bun version from "packageManager" in package.json.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - run: bun install --frozen-lockfile
+
+      # Lint, types, tests with the coverage floors, FTA, jscpd, cccc, dependency-cruiser
+      # (a circular or cross-layer import fails here) and knip. The e2e tests in tests/
+      # need git and python, which the runner image has.
+      - name: bun run verify
+        run: bun run verify
+
+      # A pull request should not add duplication, even under the threshold. Reported as a
+      # warning: flip continue-on-error to false to make new clones fail the check.
+      - name: jscpd new clones
+        if: github.event_name == 'pull_request'
+        run: bunx jscpd . --baseline-from-ref origin/main --fail-on-new-clones
+        continue-on-error: true
