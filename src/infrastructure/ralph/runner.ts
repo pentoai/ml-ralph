@@ -6,6 +6,11 @@ import { join } from "node:path";
 import type { Subprocess } from "bun";
 import type { TrainingJob } from "../../domain/types/index.ts";
 import {
+  type AblationOutcome,
+  readMaxAblations,
+  runAblationPhase,
+} from "./ablation.ts";
+import {
   type BudgetCaps,
   type BudgetExhaustion,
   type BudgetStatus,
@@ -275,6 +280,8 @@ export class RalphRunner {
   private reported = false;
   /** Why the loop returned early without its own report, when the cause is known */
   private endCause: ReportEndReason | null = null;
+  private maxAblations = 0;
+  private ablation: AblationOutcome | undefined;
   /** Pending from start() until the run has ended and its report is on disk */
   private settled: Promise<void> | null = null;
   private contractDecision: ((d: ContractDecision | null) => void) | null =
@@ -346,6 +353,13 @@ export class RalphRunner {
       return;
     }
 
+    const ablations = await readMaxAblations(this.config.projectPath);
+    if (!ablations.ok) {
+      this.config.onError?.(new Error(ablations.error));
+      return;
+    }
+    this.maxAblations = ablations.max;
+
     const mode = await readSandboxMode(this.config.projectPath);
     if (!mode.ok) {
       this.config.onError?.(new Error(mode.error));
@@ -383,6 +397,7 @@ export class RalphRunner {
     this.userStopped = false;
     this.reported = false;
     this.endCause = null;
+    this.ablation = undefined;
     this.budgetRunId = "";
     this.pinnedHashes = null;
     this.workers = [];
@@ -494,6 +509,7 @@ export class RalphRunner {
         // Candidates are judged one at a time, so the second faces the incumbent the first may have just become
         for (const f of finished) {
           if (await this.judgeIteration(f.worker, f.result, f.startedAt)) {
+            await this.runAblationPhase();
             await this.endRun("completed");
             return;
           }
@@ -699,6 +715,45 @@ export class RalphRunner {
     this.config.onComplete?.(reason);
   }
 
+  /**
+   * After a completed run: revert each promoted commit one at a time and score
+   * the result. Evidence only. The phase counts against max_usd and
+   * max_wall_clock_minutes; a failure here never stops the run from ending.
+   */
+  private async runAblationPhase(): Promise<void> {
+    this.ablation = await runAblationPhase({
+      projectPath: this.config.projectPath,
+      runId: this.budgetRunId,
+      maxAblations: this.maxAblations,
+      dockerBin:
+        this.sandbox === "docker" ? (this.config.dockerBin ?? "docker") : null,
+      stopReason: () =>
+        exhaustedCap(this.budgetNow())
+          ? "budget"
+          : this.running
+            ? null
+            : "stopped",
+      log: (event) => this.appendLogEvent(event),
+    });
+    // The phase's time is part of the run's totals
+    await this.publishBudget();
+  }
+
+  /** Log the running totals and hand them to the UI */
+  private async publishBudget(w?: WorkerCtx): Promise<void> {
+    const status = this.budgetNow();
+    await this.appendLogEvent(
+      {
+        type: "budget_status",
+        run_id: this.budgetRunId,
+        iteration: this.currentIteration,
+        ...status,
+      },
+      w,
+    );
+    this.config.onBudget?.(status);
+  }
+
   /** Write report.md; a failure is logged as report_failed and never stops the run from ending */
   private async writeRunReport(endReason: ReportEndReason): Promise<void> {
     this.reported = true;
@@ -707,6 +762,7 @@ export class RalphRunner {
         projectPath: this.config.projectPath,
         runId: this.budgetRunId,
         endReason,
+        ablation: endReason === "run_complete" ? this.ablation : undefined,
       });
     } catch (error) {
       await this.logCompletion({
@@ -787,7 +843,6 @@ export class RalphRunner {
     w.iterationCost = null;
     this.absorbCritiqueCosts();
     await this.refreshGpuHours();
-    const status = this.budgetNow();
     if (!reported) {
       await this.appendLogEvent(
         {
@@ -800,32 +855,13 @@ export class RalphRunner {
         w,
       );
     }
-    await this.appendLogEvent(
-      {
-        type: "budget_status",
-        run_id: this.budgetRunId,
-        iteration: this.currentIteration,
-        ...status,
-      },
-      w,
-    );
-    this.config.onBudget?.(status);
+    await this.publishBudget(w);
   }
 
   /** The verifier is a claude session the runner spawns: its cost counts against max_usd */
   private async addVerifierCost(costUsd: number, w: WorkerCtx): Promise<void> {
     this.budgetUsd += costUsd;
-    const status = this.budgetNow();
-    await this.appendLogEvent(
-      {
-        type: "budget_status",
-        run_id: this.budgetRunId,
-        iteration: this.currentIteration,
-        ...status,
-      },
-      w,
-    );
-    this.config.onBudget?.(status);
+    await this.publishBudget(w);
   }
 
   /** A cap was reached: log it and end the run. The claude session, if still alive, is already killed */

@@ -188,7 +188,7 @@ export const defaultGitHead: PromotionDeps["gitHead"] = async (
 };
 
 /** Tag that always points at the commit of the current incumbent */
-const BEST_TAG = "ralph/best";
+export const BEST_TAG = "ralph/best";
 
 const defaultTagBest: PromotionDeps["tagBest"] = async (projectPath, sha) => {
   const tag = await runGit(projectPath, ["tag", "-f", BEST_TAG, sha]);
