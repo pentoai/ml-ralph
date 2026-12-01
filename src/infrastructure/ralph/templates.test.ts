@@ -3,7 +3,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { RALPH_MD } from "./templates.ts";
+import { EVAL_COMMAND, RALPH_MD } from "./templates.ts";
 
 describe("RALPH_MD", () => {
   test("has no agent-team section: parallel work is the runner's workers, not the agent's teams", () => {
@@ -68,5 +68,16 @@ describe("experiment tracking", () => {
     expect(RALPH_MD).not.toContain("MUST use wandb");
     // The TUI never read W&B files; the old section said it did
     expect(RALPH_MD).not.toContain("wandb-history.jsonl");
+  });
+});
+
+describe("plateaus", () => {
+  test("a plateau is not a reason to end iterations without experiments", () => {
+    expect(RALPH_MD).toContain("## When Results Plateau");
+    expect(RALPH_MD).toContain("never a reason to stop");
+    expect(RALPH_MD).toContain(
+      `every iteration runs at least one \`${EVAL_COMMAND}\``,
+    );
+    expect(RALPH_MD).toContain("Compare seed by seed");
   });
 });
