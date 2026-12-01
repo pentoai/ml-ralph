@@ -10,12 +10,16 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { readLockedEval, scoreCandidate } from "./eval-command.ts";
 import { runGit } from "./git.ts";
 import { BASELINE_PATH, BEST_TAG, readIncumbent } from "./promotion.ts";
-import type { CommandWrapper } from "./sandbox.ts";
+import {
+  type CommandWrapper,
+  commandWrapper,
+  sandboxProjectPath,
+} from "./sandbox.ts";
 
-export const DEFAULT_MAX_ABLATIONS = 5;
-export const ABLATION_DIR = ".ml-ralph/ablation";
+const DEFAULT_MAX_ABLATIONS = 5;
+const ABLATION_DIR = ".ml-ralph/ablation";
 
-export type AblationSkip = "cap" | "budget" | "stopped";
+type AblationSkip = "cap" | "budget" | "stopped";
 
 /** One row of the report's Ablations table; `evalId` links failed evals too */
 export interface AblationRow {
@@ -27,6 +31,23 @@ export interface AblationRow {
   evalId?: string;
   mean?: number;
   std?: number;
+}
+
+/** The `ablation` log event for one finished row */
+function ablationEvent(
+  runId: string,
+  row: AblationRow,
+): Record<string, unknown> {
+  return {
+    type: "ablation",
+    run_id: runId.slice(0, 100),
+    reverted_sha: row.sha,
+    status: row.status,
+    ...(row.reason ? { reason: row.reason } : {}),
+    ...(row.evalId ? { eval_id: row.evalId } : {}),
+    ...(row.mean !== undefined ? { mean: row.mean } : {}),
+    ...(row.std !== undefined ? { std: row.std } : {}),
+  };
 }
 
 export type AblationOutcome =
@@ -75,7 +96,7 @@ async function readBaseline(projectPath: string): Promise<string | null> {
 }
 
 /** ralph/best and the commits after the baseline that lead to it, oldest first; null when nothing was promoted */
-export async function deriveAblations(
+async function deriveAblations(
   projectPath: string,
 ): Promise<{ best: string; commits: string[] } | null> {
   const incumbent = await readIncumbent(projectPath);
@@ -110,7 +131,7 @@ export interface AblationOptions {
   runId: string;
   maxAblations: number;
   /** Why no more ablations may start (budget caps, a stop), or null to go on */
-  stopReason: () => "budget" | "stopped" | null;
+  stopReason: () => Exclude<AblationSkip, "cap"> | null;
   /** Called with each finished row, so the runner can log it */
   onRow: (row: AblationRow) => Promise<void>;
   python?: string;
@@ -175,7 +196,9 @@ export async function runAblations(
   }
 
   const dir = join(projectAbs, ABLATION_DIR, o.runId);
-  await rm(dir, { recursive: true, force: true }).catch(() => {});
+  await rm(dir, { recursive: true, force: true }).catch(() => {
+    // A leftover from an earlier phase may not exist; worktree add reports real trouble
+  });
   const added = await runGit(projectAbs, [
     "worktree",
     "add",
@@ -203,7 +226,9 @@ export async function runAblations(
     }
   } finally {
     await runGit(projectAbs, ["worktree", "remove", "--force", dir]);
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
+    await rm(dir, { recursive: true, force: true }).catch(() => {
+      // Cleanup is best effort: the next phase removes the directory before reuse
+    });
     await runGit(projectAbs, ["worktree", "prune"]);
   }
   return { state: "ran", rows };
@@ -285,5 +310,46 @@ async function ablateOne(
       status: "failed",
       reason: oneLine(error instanceof Error ? error.message : String(error)),
     };
+  }
+}
+
+export interface AblationPhaseOptions
+  extends Omit<AblationOptions, "onRow" | "wrap"> {
+  /** Docker mode's binary, or null when evals run on the host */
+  dockerBin: string | null;
+  /** Writes one log event: an `ablation` row, or `report_failed` when the phase broke */
+  log: (event: Record<string, unknown>) => Promise<void>;
+}
+
+/**
+ * The runner's ablation phase: logs every row, and on an unexpected failure
+ * logs report_failed and returns undefined. Never throws.
+ */
+export async function runAblationPhase(
+  o: AblationPhaseOptions,
+): Promise<AblationOutcome | undefined> {
+  try {
+    // Sandbox mode: the reverted candidate is the agent's code, so it runs in a container as search evals do
+    const wrap = o.dockerBin
+      ? commandWrapper(o.dockerBin, await sandboxProjectPath(o.projectPath))
+      : undefined;
+    return await runAblations({
+      ...o,
+      wrap,
+      onRow: (row) => o.log(ablationEvent(o.runId, row)),
+    });
+  } catch (error) {
+    await o
+      .log({
+        type: "report_failed",
+        run_id: o.runId.slice(0, 100),
+        reason: oneLine(
+          `ablations: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      })
+      .catch(() => {
+        // The run still ends with its report even if this line could not be written
+      });
+    return undefined;
   }
 }

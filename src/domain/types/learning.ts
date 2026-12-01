@@ -8,7 +8,7 @@ import type {
   LearningImpact,
 } from "./enums.ts";
 
-export interface LearningSource {
+interface LearningSource {
   storyId: string; // Which story
   experimentId?: string; // Which experiment
   wandbRunId?: string; // W&B run ID
@@ -39,17 +39,4 @@ export interface Learning {
 
   // Connections
   appliesTo?: string[]; // Story IDs this affects
-}
-
-/**
- * Create a new learning with defaults
- */
-export function createLearning(
-  partial: Omit<Learning, "id" | "timestamp">,
-): Learning {
-  return {
-    ...partial,
-    id: `L-${Date.now()}`,
-    timestamp: new Date().toISOString(),
-  };
 }

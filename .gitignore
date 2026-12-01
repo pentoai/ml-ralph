@@ -18,6 +18,13 @@ dist/
 
 # Test
 coverage/
+
+# Quality gates: cccc cache
+.cccc.cache
+
+# Agent skills restored from skills-lock.json (`bun run skills:install`)
+.agents/
+.claude/skills/quality-gates
 opencode/
 
 # Ralph state (contains project-specific data)

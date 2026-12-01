@@ -1,0 +1,15 @@
+{
+  "extensions": [".ts", ".tsx"],
+  "exclude_directories": [
+    "/node_modules",
+    "/dist",
+    "/coverage",
+    "/.agents",
+    "/.claude",
+    "/.codex",
+    "/.ml-ralph",
+    "/opencode"
+  ],
+  "exclude_filenames": ["*.d.ts", "*.test.ts", "*.test.tsx"],
+  "score_cap": 100
+}

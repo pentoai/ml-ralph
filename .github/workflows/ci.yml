@@ -10,32 +10,8 @@ on:
   workflow_call:
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: oven-sh/setup-bun@v2
-
-      - name: Install tmux (required by src/infrastructure/tmux tests)
-        run: sudo apt-get update && sudo apt-get install -y tmux
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Biome lint & format check
-        run: bun run lint:ci
-
-      - name: TypeScript typecheck
-        run: bun run typecheck
-
-      - name: Tests
-        run: bun test
-
-  # The sandbox isolation test needs a Docker daemon and the image; the `check`
-  # job skips it (with a logged reason), so run it for real here.
+  # The sandbox isolation test needs a Docker daemon and the image; the `verify`
+  # job (verify.yml) skips it (with a logged reason), so run it for real here.
   sandbox-isolation:
     runs-on: ubuntu-latest
     permissions:
@@ -44,6 +20,8 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
 
       - name: Install dependencies
         run: bun install --frozen-lockfile

@@ -9,11 +9,14 @@ permissions:
   id-token: write
 
 jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+
   ci:
     uses: ./.github/workflows/ci.yml
 
   release:
-    needs: ci
+    needs: [verify, ci]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

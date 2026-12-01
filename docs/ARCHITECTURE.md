@@ -1,100 +1,117 @@
 # Architecture
 
-ml-ralph is a Bun + OpenTUI terminal app that launches the `claude` CLI in a loop (`RalphRunner`) and shows what the agent is doing. It follows a layered layout. Every module under `src/infrastructure` is imported by the running app, and `src/index.tsx` is the entry point.
+ml-ralph is a Bun CLI. `ml-ralph start` spawns a background process that launches the `claude` CLI in a loop (`RalphRunner`) and gates what it produces. Everything else, the CLI commands, the MCP server (`ml-ralph mcp`) and the TUI, is a controller: it reads the run's state and queues commands for it. Every module under `src/infrastructure` is imported by the running app, and `src/index.tsx` is the entry point.
 
 ## Layer Overview
 
 ```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                              UI Layer                                    │
-│                  (OpenTUI/React, src/ui)                                 │
-│  - app.tsx: modes (planning / monitor / output), dialogs, shortcuts     │
-│  - screens/: planning, monitor, output                                  │
-│  - widgets/: KnowledgePanel + PRD, kanban, hypotheses, experiments,     │
-│    learnings, research panels, activity feed, cognitive map, tmux pane  │
-│  - hooks/: useLogStream, useRalphState, useTmuxLayout, useTmuxPane      │
-│  - ink.tsx: Ink-style Box/Text/useInput shim on top of OpenTUI          │
-└─────────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────────┐
+│  Controllers (none owns the run; any can come and go)                    │
+│  - CLI commands        infrastructure/control/cli.ts                     │
+│  - MCP server (stdio)  infrastructure/mcp/server.ts                      │
+│  - TUI                 ui/app.tsx, ui/view.ts (OpenTUI/React)            │
+└──────────────────────────────────────────────────────────────────────────┘
+                                    │  the same functions
+                                    ▼
+┌──────────────────────────────────────────────────────────────────────────┐
+│  Operations            infrastructure/control/ops.ts, setup.ts           │
+│  status, results, start, stop, hint, approve, holdout, jobs, report      │
+└──────────────────────────────────────────────────────────────────────────┘
+            │ reads state, queues commands              │ reads project files
+            ▼                                           ▼
+┌───────────────────────────────────────┐   ┌──────────────────────────────┐
+│  Run store (outside the project)      │   │  .ml-ralph/ in the project   │
+│  <config dir>/ml-ralph/runs/<id>/     │   │  log.jsonl, evals/, prd.json │
+│  state.json, control/, output.jsonl   │   │  incumbent.json, reports/    │
+└───────────────────────────────────────┘   └──────────────────────────────┘
+            ▲ writes state, drains commands             ▲ writes
+            │                                           │
+┌──────────────────────────────────────────────────────────────────────────┐
+│  Background run        infrastructure/control/daemon.ts (`ml-ralph _run`)│
+│  RalphRunner           infrastructure/ralph/runner.ts → `claude` CLI     │
+│  eval, promotion gate, verifier, completion gate, holdout, budgets       │
+└──────────────────────────────────────────────────────────────────────────┘
                                     │
                                     ▼
-┌─────────────────────────────────────────────────────────────────────────┐
-│                          Application Layer                               │
-│  - DefaultOrchestrator: thin wrapper around RalphRunner that fans out   │
-│    output / iteration / completion callbacks to the UI                  │
-│  - zustand store (useAppStore): mode, tabs, agent status, scroll state, │
-│    config, PRD, learnings, research, active jobs                        │
-└─────────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌─────────────────────────────────────────────────────────────────────────┐
-│                         Infrastructure Layer                             │
-│  - ralph/: RalphRunner, init, log parser, prompt templates              │
-│  - tmux/: TmuxManager, TmuxLayoutManager                                │
-│  - file-store/: JsonFileStore (config.json, runs/, learnings, ...)      │
-└─────────────────────────────────────────────────────────────────────────┘
-                                    │
-                                    ▼
-┌─────────────────────────────────────────────────────────────────────────┐
-│                             Domain Layer                                 │
-│  - types/: PRD, Story, Learning, Research, Job, Kanban, Config, enums   │
-│  - validation/: PRD and learning validation                             │
-└─────────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────────┐
+│  Domain                src/domain: pure types and validation, no I/O     │
+└──────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## Layer Rules
 
-### UI Layer (`src/ui`)
-
-- Depends on the application layer (store, orchestrator) and on the infrastructure `ralph/` and `tmux/` barrels for log and tmux types and hooks.
-- Components import `Box`, `Text` and `useInput` from `src/ui/ink.tsx`, not directly from OpenTUI.
-- `app.tsx` owns keyboard shortcuts and creates the `DefaultOrchestrator`.
-
-### Application Layer (`src/application`)
-
-- `orchestrator/`: `DefaultOrchestrator` implements `AgentOrchestrator` by delegating to `RalphRunner`.
-- `state/`: the zustand store. It loads and persists data through `JsonFileStore`.
-
-### Infrastructure Layer (`src/infrastructure`)
-
-- Does all file, process and tmux I/O.
-- `ralph/` is the core; `tmux/` and `file-store/` support it.
-
-### Domain Layer (`src/domain`)
-
-- Pure types and validation. No I/O. The validators in `validation/` are not called by the app yet.
+- **Controllers** contain no logic of their own. A CLI command, an MCP tool and a TUI key that do the same thing call the same function in `control/ops.ts`; the CLI and the TUI differ only in how they render what it returns. The UI libraries are imported only by the `tui` branch of `src/index.tsx`, so the other commands start fast and the MCP server's stdout carries nothing but MCP messages.
+- **Operations** (`control/ops.ts`, `control/setup.ts`) return plain data and never print. Mutating ones return `{ok: true, ...}` or `{ok: false, error}`.
+- **The background run** is the only writer of the run store's `state.json` and `output.jsonl`, and the only process that owns a `RalphRunner` for a live run.
+- **Infrastructure** does all file and process I/O. `ralph/` is the core; `control/`, `mcp/` and `file-store/` sit around it.
+- **Domain** (`src/domain`): pure types and validation. No I/O.
 
 ## How a Run Works
 
-1. `src/index.tsx` handles `--help`, `--teams` and `init`. Outside tmux it re-launches itself in a tmux session named `ml-ralph-<dir>`. Then it renders `<App>` through `createCliRenderer`.
-2. `App` calls `ensureInitialized(projectPath)` (`infrastructure/ralph/init.ts`). This writes any missing `.ml-ralph/` files, `CLAUDE.md`, `AGENTS.md` and the skills. `ml-ralph init` calls the same `initRalph`.
-3. `App` creates a `DefaultOrchestrator`. Pressing `s` calls `start()`, which runs `RalphRunner.start()`.
-4. `RalphRunner` loops up to `maxIterations` times. Each iteration spawns `claude --dangerously-skip-permissions --verbose -p <prompt> --output-format stream-json` in the project directory. With `--teams` it sets `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`. The prompt tells the agent to read `.ml-ralph/RALPH.md`, run one iteration and print `<iteration_complete>`, plus `<candidate_complete eval_id="...">` when it has a candidate to hand in. The agent cannot end a run: a `<project_complete>` in its output is ignored (the next prompt says so), and a run ends only at `maxIterations` (`onComplete("max_iterations")`, a stop, not a completion) when the user stops it after a tamper pause (`contract_changed`), or when a tool call names the sealed holdout path (`holdout_access`, see Holdout access guard).
-5. The runner parses the stream-json output into `StreamEvent`s (text, tool calls, tool results, errors, iteration markers). The orchestrator passes them to the UI. The runner also appends `phase` events to `.ml-ralph/log.jsonl`.
-6. The agent itself appends events to `log.jsonl` through `ml-ralph log <type> '<json>'`, which validates each event against `domain/validation/log-event.ts` first (see [DATA_MODELS.md](./DATA_MODELS.md#log-events)), and updates `prd.json` and `kanban.json`. The monitor and knowledge panels render these through `useLogStream` and `useRalphState`, which use `log-parser.ts` (`readLogFile`, `watchLogFile`, `readPrdFile`, `readKanbanFile`, `aggregateEvents`).
-7. In planning mode, `TmuxLayoutManager` splits the tmux window and an interactive `claude` session runs in the other pane. The TUI shows the knowledge tabs.
+1. The operator (a person or their agent) sets the project up: `ml-ralph init`, a PRD, an eval contract, `ml-ralph approve`. `checkSetup` (`control/setup.ts`) is the checklist `ml-ralph status` and the MCP `status` tool show; a `missing` item blocks a start, a `warning` (no holdout, no budget cap) does not.
+2. `startRun` (`control/ops.ts`) refuses if the checklist has a blocking item or a run is live, then spawns `ml-ralph _run <project> --max-iterations N --workers N` detached, with stdout and stderr in the run store's `daemon.log`, and waits until the new process has reported its state (and a moment longer, to return a start-up refusal as an error).
+3. `runDaemon` (`control/daemon.ts`) creates the `RalphRunner` and mirrors its callbacks into the run store: output events to `output.jsonl`, iteration, budget, pause and end into `state.json`. Every 300 ms it drains the control queue and applies the commands: `stop`, `hint`, `contract relock|stop`, `stop_job`. SIGTERM and SIGINT stop the run the same way.
+4. `RalphRunner` loops up to `maxIterations` times. Each iteration spawns `claude --dangerously-skip-permissions --verbose -p <prompt> --output-format stream-json` in the project directory. With `--workers 2` there are two such loops, each in its own git worktree (see Workers). The prompt tells the agent to read `.ml-ralph/RALPH.md`, run one iteration and print `<iteration_complete>`, plus `<candidate_complete eval_id="...">` when it has a candidate.
+5. The runner parses the stream-json output into `StreamEvent`s (text, tool calls, tool results, errors, iteration markers) and appends `phase` events to `.ml-ralph/log.jsonl`.
+6. The agent itself appends events to `log.jsonl` through `ml-ralph log <type> '<json>'`, which validates each event against `domain/validation/log-event.ts` first (see [DATA_MODELS.md](./DATA_MODELS.md#log-events)), and updates `kanban.json`.
+7. When the run ends the daemon writes `status: "ended"` with an `end_reason` (the runner's reason, or `user_stopped`, or `error`) and exits. The runner has written `.ml-ralph/reports/<run id>/report.md` by then.
 
-User hints (`h` while running) are queued with `addHint` and added to the prompt of the next iteration.
+Hints (`ml-ralph hint`, MCP `hint`, `h` in the TUI) are queued with `addHint` and added to the prompt of the next iteration.
+
+### Run store (`infrastructure/control/run-store.ts`)
+
+`<config dir>/ml-ralph/runs/<project id>/`, where the id is the same hash of the project's real path the lock store uses (`projectKey`).
+
+| File | Written by | Read by |
+| --- | --- | --- |
+| `state.json` | the background run (atomic rename) | every controller |
+| `output.jsonl` | the background run; reset at each start; content cut at 4,000 characters, tool input dropped | `ml-ralph logs`, MCP `output`, the TUI |
+| `control/*.json` | controllers (`enqueueControl`) | the background run (`drainControl`, oldest first; malformed files are dropped) |
+| `daemon.log` | stdout and stderr of the background run | a person debugging a failed start |
+
+**Why outside the project.** The research agent runs with full permissions in the project. A control queue it could write would let it answer its own pause (`contract relock` after editing `evaluate.py`), and a `state.json` it could write would let it name a pid for `stop` to signal. In host mode it could still write `~/.config`, as with the lock store; the Docker sandbox, which never mounts it, closes that.
+
+**Liveness.** A run is live while its state is not `ended` and its pid exists (`isRunLive`). A state that is not `ended` with a dead pid is shown as `ended` with reason `error` ("the run's process is gone without a recorded end").
+
+**Control from inside a run is refused.** The runner sets `ML_RALPH_ITERATION` in the research agent's environment, so its shell and any MCP server it starts inherit it. `insideRunSession` checks it, and `startRun`, `stopRun`, `sendHint`, `resolveContract`, `approve`, `setHoldout` and `stopJobById` refuse when it is set. Best effort in host mode (the agent can unset a variable), like the holdout guard.
+
+### MCP server (`infrastructure/mcp/server.ts`)
+
+`ml-ralph mcp [--project <path>]` is an MCP server on stdio built on the MCP TypeScript SDK v2 (`@modelcontextprotocol/server`), which implements the 2026-07-28 revision of the spec. `createMcpServer` registers the tools, resources and prompts on an `McpServer` once; `serveStdio` serves it and picks the protocol era from the client's opening message:
+
+- a 2026-07-28 client (one that opens with `server/discover` or sends the per-request protocol `_meta`) gets the modern, stateless protocol;
+- a 2025-era client that opens with `initialize` (protocol `2025-11-25`, `2025-06-18`, `2025-03-26` or `2024-11-05`) is served the 2025 protocol from the same definitions.
+
+Tool inputs are zod schemas, so the SDK validates arguments and publishes their JSON Schema in `tools/list`.
+
+- **Tools** are the operations: `status`, `init`, `approve`, `set_holdout`, `start`, `stop`, `hint`, `results`, `events`, `output`, `report`, `jobs`, `stop_job`, `tail_job`, `resolve_contract_change`. Each takes an optional absolute `project_path`. A failed operation or an invalid argument is a tool result with `isError: true`, not a protocol error. Read-only tools carry `readOnlyHint`.
+- **Resources**: `ml-ralph://manual`, `status`, `results`, `prd`, `contract`, `conclusions`, `kanban`, `report`.
+- **Prompts**: `setup`, `monitor`, `report`.
+
+The manual (`control/manual.ts`, also `ml-ralph manual`) is the operator's documentation: setup, running, what to do on a pause or an early end, and the rules (never touch the eval files, the log or the holdout). A test asserts it names every tool.
+
+### What `results` may say
+
+`getResults` reads scores only from the runner's `metrics.json` files and its own `eval` and `promotion` events. Numbers the research agent reported in `experiment` events are never repeated, and a holdout score appears only through the `run_complete` event, so a mid-run `results` call cannot leak it to an agent that reads the output.
 
 ## The `.ml-ralph/` Files
 
 | File                | Written by                                | Read by                                                       |
 | ------------------- | ----------------------------------------- | ------------------------------------------------------------- |
 | `RALPH.md`          | `init` (from `RALPH_MD`)                  | the agent, `isInitialized`                                    |
-| `prd.json`          | `init` (empty draft), then the agent      | PRD panel, `readPrdFile`                                      |
-| `kanban.json`       | `init` (empty), then the agent            | kanban panel, `readKanbanFile`                                |
-| `log.jsonl`         | the agent and `RalphRunner`, append-only  | `useLogStream` and all the log-driven panels                  |
-| `config.json`       | `init` (`JsonFileStore`)                  | zustand store, `verifyCandidate` (`verifier` block)           |
+| `prd.json`          | `init` (empty draft), then the operator   | the agent, `checkSetup`, `approvePrd`, the run report         |
+| `kanban.json`       | `init` (empty), then the agent            | the agent, MCP resource `ml-ralph://kanban`                   |
+| `log.jsonl`         | the agent and `RalphRunner`, append-only  | `getResults`, `readEvents`, the TUI's research log, the report |
+| `config.json`       | `init` (`JsonFileStore`)                  | budgets, sandbox mode, `verifyCandidate` (`verifier` block)   |
 | `verifier/<id>.json`| `verifyCandidate`                         | nothing yet                                                   |
 | `incumbent.json`    | `judgeCandidate` (on promotion)           | `judgeCandidate`                                              |
 | `baseline.json`     | `RalphRunner` (once, at the first iteration) | `judgeCandidate`                                           |
-| `runs/active.json`  | `init` (`{"jobs": []}`)                   | zustand store (`activeJobs`)                                  |
+| `runs/active.json`  | `init`, then `ml-ralph job start`         | `listJobs` (`ml-ralph job list`, MCP `jobs`, the TUI)         |
 | `chat/`             | `init` creates the directory              | nothing yet                                                   |
 
-`learnings.jsonl`, `research.jsonl` and `runs/history.jsonl` are read by the store through `JsonFileStore` if they exist. The agent does not write them. It records learnings, research and experiments as events in `log.jsonl`, which is what the panels show.
+The agent records learnings, research and experiments as events in `log.jsonl`; there are no separate files for them. Experiment events can carry `wandb_run_id` and `wandb_url`; there is no W&B API client.
 
-Experiment events in `log.jsonl` can carry `wandb_run_id` and `wandb_url`. The experiments panel renders them. There is no W&B API client.
-
-The `w` and `t` shortcuts (monitor mode) act on `activeJobs` from `runs/active.json`. Nothing in the app populates that file yet, so they do nothing until something writes training jobs there.
+Training jobs are written to `runs/active.json` by `ml-ralph job start` and removed when they exit. `ml-ralph job list|stop|tail`, the MCP tools `jobs`, `stop_job` and `tail_job`, and the TUI's `t` and `w` keys act on that file.
 
 ## Key Components
 
@@ -119,8 +136,8 @@ Configured with callbacks (`onOutput`, `onIterationStart`, `onIterationEnd`, `on
 
 Before each iteration `RalphRunner` re-hashes `.ml-ralph/eval/evaluate.py` and `contract.json` and compares them with the locked hashes (`findEvalChanges`). Only then does `checkEvalGate` run its usual checks. When the hashes match, the iteration starts as before.
 
-- **Pause.** An edited or deleted file means no iteration starts. The runner calls `onContractChanged(changes)` and waits. `DefaultOrchestrator` forwards it as `onContractChange`, and the TUI shows a banner naming each file (`evaluate.py was edited`) with two keys: `r` re-locks, `x` stops. While the banner is up only `r`, `x` and quit (`q` or Ctrl+C, then `y`) are handled; quitting calls `RalphRunner.stop()`, which also ends the wait. After `x` the TUI keeps a notice, `Run stopped: reason contract_changed`, until it is dismissed with Esc or a new run starts.
-- **Re-lock** (`relockEvalContract`) validates the files again, writes new hashes to `lock.json` (and the marker), appends a runner-only `contract_relocked` event (the changes and the new hashes) to `log.jsonl`, and resumes with the same iteration. If the files no longer validate (for example a deleted file), the banner stays and shows the error. Unlike the first lock it does not look at the PRD status: the decision is the user's.
+- **Pause.** An edited or deleted file means no iteration starts. The runner calls `onContractChanged(changes)` and waits. The background run writes `status: "paused"` and `contract_change` (what changed, and why the last re-lock failed) to its state, so `ml-ralph status`, the MCP `status` tool and the TUI all show it, naming each file (`evaluate.py was edited`). The answer is `ml-ralph contract relock|stop`, the MCP tool `resolve_contract_change`, or `r` / `x` in the TUI; each queues a `contract` command for the run. Stopping the run (`ml-ralph stop`) also ends the wait.
+- **Re-lock** (`relockEvalContract`) validates the files again, writes new hashes to `lock.json` (and the marker), appends a runner-only `contract_relocked` event (the changes and the new hashes) to `log.jsonl`, and resumes with the same iteration. If the files no longer validate (for example a deleted file), the run stays paused and `contract_change.relock_error` says why. Unlike the first lock it does not look at the PRD status: the decision is the user's.
 - **Stop** ends the run with `onComplete("contract_changed")`.
 - **What the hashes are compared with.** The user-level lock store (below), not the project's `lock.json`: `readLockHashes` returns the store entry's hashes and falls back to `lock.json` only for a project that has no entry yet. The runner also pins them in memory for the run. Edits made between runs, or in the last iteration of a run, are therefore caught at the next start, even if `lock.json` was rewritten to match.
 
@@ -138,20 +155,19 @@ The runner's copy of the lock hashes lives outside the project, in `~/.config/ml
 
 ### Runner-owned scoring (`infrastructure/ralph/eval-command.ts`, `eval-metrics.ts`)
 
-The agent does not compute the scores anything trusts. It runs `ml-ralph eval <path>` (dispatched in `src/index.tsx` before the TUI starts, like `log`), which:
+The agent does not compute the scores anything trusts. It runs `ml-ralph eval <path>` (dispatched in `src/index.tsx`, like `log`), which:
 
 1. refuses, running nothing, unless `lock.json` is well-formed and `findEvalChanges` finds no difference between the locked files and their hashes;
 2. reads `evaluate.py` and `contract.json` once, checks those bytes against the lock, copies `evaluate.py` to a private temporary directory (removed afterwards) and runs that copy once per contract seed in a subprocess killed after `eval_timeout_seconds`. Editing the project's `evaluate.py` after the check changes nothing that runs; the script finds its original directory through `ML_RALPH_EVAL_DIR` instead of `__file__`;
 3. writes `.ml-ralph/evals/<eval_id>/metrics.json` (format in [DATA_MODELS.md](./DATA_MODELS.md#eval-metrics)) and appends a runner-only `eval` event to `log.jsonl`.
 
-On the read side `readEvalMetrics` only opens `.ml-ralph/evals/<id>/metrics.json`. `readVerifiedEvals` returns the evals with `status: "ok"` as `eval_id -> { mean, std, seeds }`; `useRalphState` keeps an `EvalCache` across its 2-second polls, so an eval already read (ok or failed) is not opened again and only new directories cost a read, and also reads `primary_metric` and `direction` from the contract (`readEvalScoring`).
+On the read side `readEvalMetrics` only opens `.ml-ralph/evals/<id>/metrics.json`. `readVerifiedEvals` returns the evals with `status: "ok"` as `eval_id -> { mean, std, seeds, sha }`, and `readEvalScoring` reads `primary_metric` and `direction` from the contract.
 
-What the TUI treats as verified is the eval's `mean` from `metrics.json`, never a number from the experiment event (`ui/widgets/experiment-verification.ts`):
+What `ml-ralph results`, the MCP `results` tool and the TUI's results panel show as a score is the eval's `mean` from `metrics.json`, never a number from the experiment event:
 
-- the experiments panel row and details show `eval <mean>` in green for an experiment whose `eval_id` names a finished eval. If the number the agent reported under the contract's `primary_metric` differs from that mean (beyond rounding), the row shows `eval 0.81 ≠ 0.95` and the details say so. The numbers the agent reported are listed separately, in yellow, as "Reported by the agent (not verified)", and without a finished eval the row reads `auc: 0.95 unverified`;
-- the summary line counts experiments without a finished eval as unverified, and its "best eval" (and the target check) uses eval means only, in the contract's direction; the sparkline plots eval means;
-- the hypotheses panel shows the eval mean of the latest experiment and labels the agent's numbers "Reported";
-- the cognitive map and the activity feed read only `log.jsonl` and cannot check anything on disk, so they label what the agent logged: a trailing `?` on the cognitive map (which no longer marks a best), `(reported)` on `experiment` and `parallel_result` lines. `parallel_result` events carry no `eval_id`, so their metrics are never verified.
+- the incumbent and every row under "Evals" are runner evals; an experiment the agent logged against one only lends it its name;
+- experiments without a finished runner eval are counted as unverified and contribute no number;
+- the research log (`ml-ralph events`, the TUI) reads only `log.jsonl` and cannot check anything on disk, so the formatter labels what the agent logged: `(reported)` on `experiment` and `parallel_result` lines. The runner's own `eval` and `promotion` events are shown with their recorded mean and reason.
 
 The promotion gate (below) consumes these files and reads scores only from `metrics.json`, never from the `experiment` event.
 
@@ -174,6 +190,18 @@ The promotion gate (below) consumes these files and reads scores only from `metr
 ```json
 { "verifier": { "model": "claude-opus-5-5", "recent_events": 50 } }
 ```
+
+### Workers (`infrastructure/ralph/workers.ts`, `runner.ts`)
+
+`--workers 2` (PRD R13) replaces the agent-team section RALPH_MD used to have: parallelism is the runner's, not the agent's. The default is 1, which runs exactly as before; a value above 2, zero or a non-number is refused at start (`parseWorkers`), and so is `--workers 2` in a project that is not a git repository with a commit.
+
+- **Worktrees.** Once the eval is locked (SETUP runs in the project itself), the runner creates `.ml-ralph/worktrees/worker-1` and `worker-2`, each on its own branch `ralph/<run id>-worker-N` at HEAD, and spawns one `claude` per worker with that directory as its cwd. A worktree's `.ml-ralph/` is a real directory of symlinks to the project's state (RALPH.md, kanban, log.jsonl, evals/, budget/ ...), so the agent's file tools see the shared files; untracked top-level entries of the project (data, virtualenvs) are linked too. Only `conclusions.md` is the worker's own. `.ml-ralph/worker.json` in a worktree names the project: `ml-ralph log`, `eval`, `tune` and `job` run there use the project's state (lock, evals, budget, log) while `eval` scores the worktree's code at the worktree's HEAD. The links are kept out of the worker's commits through `core.excludesFile` in the worker's environment, not through the shared `.git/info/exclude`.
+- **One budget, one log.** USD, GPU-hours and wall-clock are one run-wide total; every claude result adds to it and a cap kills both sessions. `max_experiments_per_iteration` applies per worker: the slots are keyed `<iteration>-w<worker>`. Both workers append to the one `log.jsonl`: events the runner writes carry `worker`, and those the agent's `ml-ralph log`, `eval`, `tune` and `job` calls write get it from `ML_RALPH_WORKER` in the worker's environment (an agent-supplied `worker` field is dropped). The TUI output events carry `worker` too.
+- **Iteration boundary.** The loops run in lockstep: the faster worker waits (the output says so) until the other has finished its iteration. Then each worker's `conclusions.md` edit is checked on its own (the word limit, and a `conclusions_changed` event from that worker), and the runner merges the files by concatenation with tags (`[worker 1]` ... `[worker 2]`) into `.ml-ralph/conclusions.md`. Every prompt inlines that merge and tells the worker that its own file holds only its claims. A model-mediated merge is the alternative, not built. A later run's tagged `conclusions.md` is split back to the workers.
+- **Promotion stays with the runner.** After the boundary the runner judges the workers' candidates one at a time, worker 1 first, with the same `judgeCandidate`: a worker can hand in only its own evals and its own hypotheses count, and HEAD is read in its worktree. Because `incumbent.json` is read afresh, the second candidate must beat the first one's new best by the seed-noise margin. `ralph/best` stays one tag, force-moved to whichever candidate was promoted last. The completion gate runs per promotion; the holdout is scored from the worker's worktree.
+- **Crashes.** If one worker's claude exits non-zero, the runner logs `worker_crashed` (worker, iteration, error), shows an error line, retires that worker for the rest of the run, and the other continues. Only when no worker is left does the run fail, as a single-worker crash does. A user stop ends both.
+- **Cleanup.** The worktrees are removed when the run ends, however it ends. A run that crashed leaves them; the next start removes every directory under `.ml-ralph/worktrees/` and prunes git's registrations, logging `worktrees_cleaned`. The worker branches are kept so the commits an eval scored (and `ralph/best`) stay reachable.
+- **Limits.** Worktrees start at the project's HEAD: uncommitted changes in the project are not in them, and a worker does not pick up the other worker's promoted code (it sees the result only through conclusions and the log). User hints and job-stop notes go to whichever worker builds its prompt first. In Docker mode the worktree is the container's working directory (it lies under the one mounted project); that path is covered only by the stub-docker tests.
 
 ### Promotion gate (`infrastructure/ralph/promotion.ts`)
 
@@ -226,15 +254,16 @@ The path is never put in a prompt, an event, `metrics.json` or an error message:
 
 The guard lives in `infrastructure/ralph/holdout-guard.ts` and `runner.ts`. The agent runs with `--dangerously-skip-permissions` on the host, so keeping the holdout path out of its files is not isolation. The runner already sees every tool call in the `claude` stream-json, so it fails the run when one names the holdout.
 
-- **What it checks.** Before each iteration `RalphRunner` reads the holdout path for the project from `~/.config/ml-ralph/config.json` (`loadHoldoutNeedles`, through the same `readHoldoutPath` as `scoreHoldout`, so a path inside the project or a missing one is refused alike) and builds the strings to look for: the configured path and its symlink-resolved path, with trailing slashes dropped (so a bare directory is caught) and in JSON-escaped form. The same list holds the path of the user config file (`~/.config/ml-ralph/config.json`, or the `XDG_CONFIG_HOME` one) and its real path, because reading it reveals the holdout path. For every `tool_use` block of an `assistant` event, `parseStreamLine` serializes the block's `input` and looks for those strings (`findHoldoutToolUse`). The check runs on the raw event, so a line the parser falls back to text for is still checked. The match is a plain substring: a sibling such as `<holdout>-train` also matches, which fails safe.
-- **What happens.** The runner SIGKILLs the whole process group of `claude`, stops reading its output, skips the iteration end and the promotion gate, appends a runner-only `holdout_access` event (`tool`, `iteration`; see [DATA_MODELS.md](./DATA_MODELS.md#log-events)) to `log.jsonl` and calls `onComplete("holdout_access")`. The TUI keeps a notice, `Run stopped: reason holdout_access`, until it is dismissed. Neither the event, the notice nor an error carries the path or the tool input.
-- **Process group.** `claude` is spawned `detached`, in its own process group, so the kill also reaches a script a Bash tool started or a background job, even after `claude` itself is gone. `stop()` now sends SIGTERM to the same group. Because `claude` no longer shares the TUI's group, a `process.on("exit")` hook kills it when the runner exits normally; if the TUI is killed by a signal (for example SIGHUP when a tmux pane closes) no hook runs and `claude` keeps going until it fails writing to its closed pipe. A process that leaves the group itself (`setsid`, a daemon) is not reached, and the group kill uses POSIX negative pids, so it does not apply on Windows (where only `claude` is killed).
+- **What it checks.** Before each iteration `RalphRunner` reads the holdout path for the project from `~/.config/ml-ralph/config.json` (`loadHoldoutNeedles`, through the same `readHoldoutPath` as `scoreHoldout`, so a path inside the project or a missing one is refused alike) and builds the strings to look for: the configured path and its symlink-resolved path, with trailing slashes dropped (so a bare directory is caught) and in JSON-escaped form. The same list holds the path of the user config file (`~/.config/ml-ralph/config.json`, or the `XDG_CONFIG_HOME` one) and its real path, because reading it reveals the holdout path. For every `tool_use` block of an `assistant` event, `parseStreamLine` serializes the block's `input` and looks for those strings (`findHoldoutToolUse`). The check runs on the raw event, so a line the parser falls back to text for is still checked. A needle must end the name: a sibling that only shares a prefix (`<holdout>-train`, `<holdout>.bak`) does not match. The guard also expands `~/`, `$HOME` and `${HOME}` to the home directory before matching, flags the holdout's parent directory and the config directory (`~/.config/ml-ralph`) when named or globbed (`ls <dir>`, `cat <dir>/*`; not every file below them), and flags an absolute glob (`*`, `?`, `[..]`, `{a,b}`) that matches a protected path.
+- **What happens.** The runner SIGKILLs the whole process group of `claude`, stops reading its output, skips the iteration end and the promotion gate, appends a runner-only `holdout_access` event (`tool`, `iteration`; see [DATA_MODELS.md](./DATA_MODELS.md#log-events)) to `log.jsonl` and calls `onComplete("holdout_access")`. The run's state ends with `end_reason: "holdout_access"`, which `ml-ralph status` and the TUI show. Neither the event, the notice nor an error carries the path or the tool input.
+- **Process group.** `claude` is spawned `detached`, in its own process group, so the kill also reaches a script a Bash tool started or a background job, even after `claude` itself is gone. `stop()` now sends SIGTERM to the same group. Because `claude` does not share the background run's group, a `process.on("exit")` hook kills it when the runner exits normally; if the run's process is killed outright (SIGKILL) no hook runs and `claude` keeps going until it fails writing to its closed pipe. A process that leaves the group itself (`setsid`, a daemon) is not reached, and the group kill uses POSIX negative pids, so it does not apply on Windows (where only `claude` is killed).
 - **No holdout, no change.** Without a usable `holdout_path` for the project the needle list is empty and nothing is checked, the config file included. A config that is invalid or unreadable also means no guard, the same as for `scoreHoldout`, which cannot use it either. The config is read again every iteration.
 
 **Limits.** This detects an obvious mention; it is not a sandbox.
 - **After the fact.** The tool call is in the stream as claude issues it, so it may already have run before the kill. A read that happened has happened. The kill reaches the process group, not a process that escaped it.
-- **Only the literal path.** A relative path from another directory, `~/...` or `$HOME/...`, a glob or brace pattern (`/da*/hold*`), a path built in a shell variable or script, an encoded path, a symlink the agent creates in the project, a different case on a case-insensitive filesystem, or a script that reads the data without naming it, all pass. So does a glob or listing of the config directory, which does not name the config file (`cat ~/.config/ml-ralph/*`).
-- **Only tool inputs.** Text, tool results and file contents are not checked. A tool call by an agent-teams teammate is seen only if it appears in the lead's stream.
+- **Best effort, not a sandbox.** These still pass: a relative path or `cd` into the directory first, `~` alone or `~user`, other shell variables, a path built from pieces in a variable, `eval`, `base64` or a script, a command run through shell indirection (`bash -c "$(...)"`, `find`/`xargs` from a parent directory), a relative glob, a symlink the agent creates in the project, a different case on a case-insensitive filesystem, a script that reads the data without naming it, and a process that leaves the process group (`setsid`, a daemon) and keeps running after the kill. Redaction in recorded evaluator output masks the holdout path, its real path and their parent directories.
+- **Isolation is Docker mode.** For a holdout the agent cannot read, use `ml-ralph --sandbox docker` (R14): the holdout is never mounted there.
+- **Only tool inputs.** Text, tool results and file contents are not checked. With `--workers 2` the guard watches every worker's stream, and a hit in either ends the run and kills both sessions.
 - **No retry policy.** The user can start a new run; the agent gets no feedback about why the previous one ended.
 
 Closing these needs the agent's filesystem view restricted, which is the [Docker sandbox](#docker-sandbox) below (opt-in).
@@ -243,7 +272,7 @@ Closing these needs the agent's filesystem view restricted, which is the [Docker
 
 Optional (R14): `ml-ralph --sandbox docker`, or `"sandbox": "docker"` in `.ml-ralph/config.json` (the flag wins; `--sandbox none` forces host mode). The default stays host mode, where `claude` runs on the host as described above and the holdout guard only detects access. In Docker mode each iteration's `claude` runs in its own container and the holdout is never mounted.
 
-- **What the container sees.** `docker run --rm --init` with one mount, the project directory at the same absolute path inside (so a path the agent prints is a host path too), as the working directory. Nothing else is mounted: not the holdout, not `~/.config/ml-ralph`, not the host's `~/.claude` login, no Docker socket. `HOME` is a tmpfs, `--cap-drop ALL` and `no-new-privileges` are set, and the container runs with `--user <host uid>:<host gid>`, so files written in the project belong to the host user. Environment: the iteration and experiment-cap variables, `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` with `--teams`, a git identity (the host's `user.name`/`user.email`, else a neutral one) and `ANTHROPIC_API_KEY`, passed by name so it is not in the process list. The holdout variable is never passed.
+- **What the container sees.** `docker run --rm --init` with one mount, the project directory at the same absolute path inside (so a path the agent prints is a host path too), as the working directory. Nothing else is mounted: not the holdout, not `~/.config/ml-ralph`, not the host's `~/.claude` login, no Docker socket. `HOME` is a tmpfs, `--cap-drop ALL` and `no-new-privileges` are set, and the container runs with `--user <host uid>:<host gid>`, so files written in the project belong to the host user. Environment: the iteration and experiment-cap variables (plus the worker variable and the worktree's git settings with `--workers 2`), a git identity (the host's `user.name`/`user.email`, else a neutral one) and `ANTHROPIC_API_KEY`, passed by name so it is not in the process list. The holdout variable is never passed.
 - **Auth.** The container cannot use the host's `claude` login, so it needs `ANTHROPIC_API_KEY` in the environment of the `ml-ralph` process. The run refuses to start without it. The key is visible to the agent and anything it runs in the container.
 - **Image.** Built from `src/infrastructure/ralph/sandbox/Dockerfile` (node, the `claude` CLI, Python 3, git) and tagged `ml-ralph-sandbox:1`. If it is missing the runner builds it (a notice goes to the output pane); if the build fails the error carries the command, `docker build -t ml-ralph-sandbox:1 <package>/src/infrastructure/ralph/sandbox`. The agent has no `bun`: the image's `ml-ralph` shim, and a `bunx` that accepts only `@pentoai/ml-ralph[@version]`, make the `bunx @pentoai/ml-ralph@<version> ...` commands in RALPH_MD work unchanged.
 - **Start-up refusals.** Before the first iteration the run refuses, with an error naming the cause: no `ANTHROPIC_API_KEY`; Docker unavailable (`docker info` fails: not installed or daemon down); a holdout path inside the project directory (it would be mounted).
@@ -257,11 +286,7 @@ Optional (R14): `ml-ralph --sandbox docker`, or `"sandbox": "docker"` in `.ml-ra
 
 **Limits.** Everything the agent can run, directly or through a forwarded command, runs in a container that mounts only the project, so none of it can read the holdout or `~/.config/ml-ralph`. The one place the holdout is mounted is the holdout-scoring container, where the agent's candidate code does run next to it, read-only, with no network and nothing writable that survives. That container still has output channels the host reads: the score line (a candidate could smuggle a few bits in the number), and the stderr tail of a failed seed, which goes into the failure reason shown to the agent after redacting the holdout path only (a candidate that prints holdout *contents* to stderr and then fails leaks up to 300 characters per failure). What runs on the host is the runner's own code: the `ml-ralph` process, the verifier's `claude` session (read-only, no holdout in its environment) and the logic around the containers. The containers have network access (except holdout scoring), so the agent can reach the network but not the holdout. It can still write anything in the project, including `.ml-ralph/log.jsonl` and `evals/`, so the forging gap from the promotion gate remains until runner records move outside the project. The agent's own `ANTHROPIC_API_KEY` is visible inside its container; job, eval and holdout containers do not get it, so a job that calls an API needs the key in its command. Request files are unauthenticated: anything in the project directory can ask for an eval or a job, which the agent can do anyway.
 
-**What is tested where.** Mount isolation (the holdout, `~/.config/ml-ralph` and the config unreachable from the agent, job, eval and holdout containers; the holdout container read-only without network; file ownership) can only be tested with a Docker daemon and the built image. The `check` job runs `bun test` without one, where that test is skipped with a logged reason; the `sandbox-isolation` job in `.github/workflows/ci.yml` builds the image and runs `src/infrastructure/ralph/sandbox.test.ts` against a real daemon. Everything else (arguments, refusals, forwarding, cleanup, which commands are wrapped) is tested with a stub `docker` that starts the command with only the `-e` variables.
-
-### DefaultOrchestrator (`application/orchestrator/orchestrator.ts`)
-
-Wraps one `RalphRunner` and exposes subscription methods that each return an unsubscribe function: `onOutput`, `onIterationChange`, `onComplete` (reasons `max_iterations`, `contract_changed` and `holdout_access`; the TUI shows all three as a stop notice via `runStopNotice`, never as a completion), `onContractChange` and `onStoryComplete` (the last is part of the interface but nothing emits it). Also forwards `start`, `stop`, `isRunning`, `setMaxIterations` and `addHint`, plus `onContractChange`, `relockContract` and `stopForContractChange` for the tamper check.
+**What is tested where.** Mount isolation (the holdout, `~/.config/ml-ralph` and the config unreachable from the agent, job, eval and holdout containers; the holdout container read-only without network; file ownership) can only be tested with a Docker daemon and the built image. The `verify` job (`.github/workflows/verify.yml`) runs `bun test` without one, where that test is skipped with a logged reason; the `sandbox-isolation` job in `.github/workflows/ci.yml` builds the image and runs `src/infrastructure/ralph/sandbox.test.ts` against a real daemon. Everything else (arguments, refusals, forwarding, cleanup, which commands are wrapped) is tested with a stub `docker` that starts the command with only the `-e` variables.
 
 ### Log parser (`infrastructure/ralph/log-parser.ts`)
 
@@ -273,11 +298,7 @@ The agent's behaviour lives here as prompt text (`RALPH_MD`, `SKILL_MD`, `CLAUDE
 
 ### JsonFileStore (`infrastructure/file-store/json-file-store.ts`)
 
-Typed reads and writes for `config.json`, `runs/active.json` and `runs/history.jsonl`, plus `prd.json`, the JSONL files and `chat/`. The store uses it for config, learnings, research and jobs.
-
-### Tmux (`infrastructure/tmux/`)
-
-`TmuxManager` wraps tmux commands. `TmuxLayoutManager` builds the planning and monitor layouts. Both have tests that need a real `tmux` binary.
+Typed reads and writes for `config.json` and `runs/active.json`. `init` uses it to create them and the verifier reads its `config.json` block through it.
 
 ## Testing Strategy
 
@@ -285,9 +306,12 @@ Tests use `bun:test` and sit next to the code they test.
 
 | Area                          | What is tested                                              |
 | ----------------------------- | ----------------------------------------------------------- |
-| `infrastructure/ralph/`       | init, log parser, runner stream parsing, verifier (against a stub `claude` script) |
-| `infrastructure/tmux/`        | manager and layout manager against a real tmux (unique sessions, killed in `afterEach`) |
-| `ui/`                         | Ink-compat shim, OpenTUI migration, widgets and formatters  |
+| `infrastructure/ralph/`       | init, log parser, runner stream parsing, eval, promotion and completion gates, verifier (against a stub `claude` script) |
+| `infrastructure/control/`     | the run store (state, command queue, output), the setup checklist, approval, the holdout config |
+| `infrastructure/mcp/`         | `handleMessage`: protocol, every tool's schema, tool errors, resources, prompts, refusal inside a run session |
+| `ui/`                         | `view.ts` (what each panel shows), the log formatter, the Ink-compat shim |
+| `tests/control.e2e.test.ts`   | the real CLI and the real MCP server (through the v2 SDK client, as a 2026-07-28 and as a 2025-era client) driving a real background run with a stub `claude`: setup checklist, start, hint, pause and re-lock, stop, results, report |
+| `tests/workers.e2e.test.ts`, `tests/eval-git.e2e.test.ts` | `--workers 2` and eval/git behaviour with the real runner |
 
 ## Keeping the Layers Honest
 

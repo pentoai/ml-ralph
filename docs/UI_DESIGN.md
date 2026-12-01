@@ -1,399 +1,63 @@
 # UI Design
 
-Wireframes and interaction design for ml-ralph TUI.
+ml-ralph has three surfaces over one set of operations (`src/infrastructure/control/ops.ts`): the CLI, the MCP server and the TUI. This file describes the TUI. It is deliberately one screen: anything it cannot show, `ml-ralph results --json`, `ml-ralph events` and `ml-ralph logs` can.
 
-## Overview
+## Principles
 
-ml-ralph has two primary modes:
+- **It owns nothing.** The run is a background process. The TUI polls `getStatus`, `getResults`, `readEvents`, `readOutput` and `listJobs` every 1.5 seconds and queues commands; quitting leaves the run running.
+- **Verified numbers only in the results panel.** Scores there come from the runner's `metrics.json`. What the agent says about its own results appears only in the research log, labelled `(reported)`.
+- **Every action is also a command.** A key does exactly what the CLI command and the MCP tool of the same name do. Actions that spend money or end something ask `y/n` first.
+- **The bottom line says what to do next.** It shows `next_step` from `status` (the same sentence the CLI and the MCP tool return), a pause reason, or the result of the last action.
 
-1. **Planning Mode** - Create PRD, view knowledge (learnings/research/stories)
-2. **Monitor Mode** - Watch agent execution, view metrics
-
-Users switch between modes via tabs. The status bar is persistent across both modes.
-
----
-
-## Screen Layout
-
-### Global Structure
+## Layout
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│  [Planning] [Monitor]                              [⚙️ Settings] │  ← Tab bar
-├─────────────────────────────────────────────────────────────────┤
-│                                                                 │
-│                                                                 │
-│                      Mode-specific content                      │
-│                                                                 │
-│                                                                 │
-├─────────────────────────────────────────────────────────────────┤
-│  Status: Running │ Story: US-003 │ Jobs: 1 │ Branch: main       │  ← Status bar
-└─────────────────────────────────────────────────────────────────┘
+ ml-ralph churn                                         $1.30 / $25.00 · 14.2 / 240 min
+ ● running  iteration 3/10  EXECUTE
+╭──────────────────────────────────╮╭────────────────────────────────────────────────╮
+│ Results (runner-verified)        ││ Research log                  (o: agent output)│
+│ auc (max)  baseline 0.81  target ││ 10:02 = phase: EXECUTE training model          │
+│ Incumbent  0.8731 ± 0.004 abc123 ││ 10:02 * hypothesis: H-3: more trees help       │
+│ Experiments 5  (1 unverified)    ││ 10:09 # eval: preds.csv scored 0.8731 +/- 0.004│
+│                                  ││ 10:10 v verifier_verdict: approve - ...        │
+│ Evals (newest first)             ││ 10:10 ^ promotion: promoted: mean 0.8731 vs ...│
+│ ★ 0.8731 ± 0.004  abc1234  gbm   ││                                                │
+│   0.8502 ± 0.006  9f2e1aa  rf    ││                                                │
+│                                  ││                                                │
+│ Last decision                    ││                                                │
+│ promoted: mean 0.8731 vs ...     ││                                                │
+╰──────────────────────────────────╯│                                                │
+╭──────────────────────────────────╮│                                                │
+│ Training jobs                    ││                                                │
+│ › job_1 pid 4242 python train.py ││                                                │
+╰──────────────────────────────────╯╰────────────────────────────────────────────────╯
+ the run is active: watch `ml-ralph results`, or send a hint
+ s stop   h hint   o output   ↑↓ job   t stop job   w job log   q quit
 ```
 
----
+- **Header**: project, budget against the caps; run state (`○ idle`, `● running`, `■ paused`, `○ ended: <reason>`), iteration, the agent's phase, queued hints, and the iteration limit for the next run.
+- **Left, top**: the results, or the **setup checklist** (each item with its fix) while the project is not ready and no run is active.
+- **Left, bottom**: training jobs, with a selection.
+- **Right**: the research log (`log.jsonl`, without budget bookkeeping), the agent's raw output (`o`), or the selected job's log (`w`). Each shows the newest lines that fit.
 
-## Planning Mode
+## Keys
 
-Split view: Chat on left, Knowledge tabs on right.
+| Key | When | Action |
+| --- | --- | --- |
+| `s` | no run | start a run of up to N iterations (confirm) |
+| `s` | run active | stop it (confirm) |
+| `+` / `-` | no run | N for the next run |
+| `h` | run active | type a hint; Enter sends, Esc cancels |
+| `r` / `x` | paused | re-lock the eval files and continue / end the run (confirm) |
+| `o` | always | research log ↔ agent output |
+| `↑` `↓` | jobs | select a job |
+| `t` | jobs | stop the selected job (confirm) |
+| `w` | jobs | show the selected job's log |
+| `Esc` | always | clear the notice |
+| `q`, `Ctrl+C` | always | quit the TUI (the run continues) |
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  [Planning] [Monitor]                                           │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                 │
-│  ┌─────────────────────────┬───────────────────────────────────┐│
-│  │                         │  [Learnings] [Research] [Stories] ││
-│  │     Claude Code         │  ┌─────────────────────────────┐  ││
-│  │        Chat             │  │                             │  ││
-│  │                         │  │    Tab content              │  ││
-│  │   User: I want to...    │  │                             │  ││
-│  │                         │  │                             │  ││
-│  │   Assistant: Let me     │  │                             │  ││
-│  │   help you define...    │  │                             │  ││
-│  │                         │  │                             │  ││
-│  │                         │  └─────────────────────────────┘  ││
-│  ├─────────────────────────┤                                   ││
-│  │  > Type message...      │                                   ││
-│  └─────────────────────────┴───────────────────────────────────┘│
-│                                                                 │
-├─────────────────────────────────────────────────────────────────┤
-│  Status: Idle │ Stories: 3/7 done │ Learnings: 12               │
-└─────────────────────────────────────────────────────────────────┘
-```
+## Code
 
-### Learnings Tab
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  [Learnings] [Research] [Stories]                               │
-│  ┌─────────────────────────────────────────────────────────────┐│
-│  │ Filter: [All▼] [data] [model] [eval] [infra]   🔍 [______] ││
-│  ├─────────────────────────────────────────────────────────────┤│
-│  │                                                             ││
-│  │  🔴 HIGH   L-001   data                          US-003     ││
-│  │  ─────────────────────────────────────────────────────────  ││
-│  │  Target variable has 23% label noise                        ││
-│  │  → Clean labels before training                             ││
-│  │  → Consider noise-robust loss functions                     ││
-│  │                                                             ││
-│  │  🟡 MED    L-002   model                         US-004     ││
-│  │  ─────────────────────────────────────────────────────────  ││
-│  │  XGBoost outperforms neural nets on small tabular data      ││
-│  │  → Use XGBoost as baseline for feature experiments          ││
-│  │                                                             ││
-│  │  🟢 LOW    L-003   process                       US-002     ││
-│  │  ─────────────────────────────────────────────────────────  ││
-│  │  Ruff catches issues faster than manual review              ││
-│  │  → Always run lint before commit                            ││
-│  │                                                             ││
-│  └─────────────────────────────────────────────────────────────┘│
-└─────────────────────────────────────────────────────────────────┘
-```
-
-### Research Tab
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  [Learnings] [Research] [Stories]                               │
-│  ┌─────────────────────────────────────────────────────────────┐│
-│  │ Filter: [All▼]                                 🔍 [______]  ││
-│  ├─────────────────────────────────────────────────────────────┤│
-│  │                                                             ││
-│  │  📄 R-001   documentation                        US-002     ││
-│  │  ─────────────────────────────────────────────────────────  ││
-│  │  XGBoost: Handling Imbalanced Datasets                      ││
-│  │  https://xgboost.readthedocs.io/...                         ││
-│  │  • Use scale_pos_weight for class imbalance                 ││
-│  │  • eval_metric should be AUC, not accuracy                  ││
-│  │                                                             ││
-│  │  📄 R-002   stackoverflow                        US-003     ││
-│  │  ─────────────────────────────────────────────────────────  ││
-│  │  How to prevent target leakage in time series               ││
-│  │  https://stackoverflow.com/questions/...                    ││
-│  │  • Use purged cross-validation                              ││
-│  │  • Add embargo period between train/val splits              ││
-│  │                                                             ││
-│  └─────────────────────────────────────────────────────────────┘│
-└─────────────────────────────────────────────────────────────────┘
-```
-
-### Stories Tab
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  [Learnings] [Research] [Stories]                               │
-│  ┌─────────────────────────────────────────────────────────────┐│
-│  │                                                             ││
-│  │  ✓  US-001   discovery      Data Exploration                ││
-│  │     Understand data distribution, quality, and patterns     ││
-│  │                                                             ││
-│  │  ✓  US-002   experiment     Baseline Model                  ││
-│  │     Train simple XGBoost baseline for comparison            ││
-│  │                                                             ││
-│  │  →  US-003   experiment     Feature Engineering    ← current││
-│  │     Add temporal features to improve predictions            ││
-│  │                                                             ││
-│  │  ○  US-004   experiment     Hyperparameter Tuning           ││
-│  │     Optimize model hyperparameters                          ││
-│  │                                                             ││
-│  │  ○  US-005   evaluation     Error Analysis                  ││
-│  │     Analyze failure modes and edge cases                    ││
-│  │                                                             ││
-│  │  ⊘  US-006   experiment     Neural Network       (→ US-007) ││
-│  │     Superseded: XGBoost proved sufficient                   ││
-│  │                                                             ││
-│  └─────────────────────────────────────────────────────────────┘│
-└─────────────────────────────────────────────────────────────────┘
-
-Legend:
-  ✓  done
-  →  in_progress (current)
-  ○  pending
-  ⊘  superseded
-```
-
----
-
-## Monitor Mode
-
-Split view: Agent output on left, Metrics/Status on right.
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  [Planning] [Monitor]                                           │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                 │
-│  ┌─────────────────────────┬───────────────────────────────────┐│
-│  │                         │  Experiments          [loss ▼]    ││
-│  │     Agent Output        │  ┌─────────────────────────────┐  ││
-│  │                         │  │                             │  ││
-│  │  > Reading train.csv... │  │  loss: ████████░░ 0.234     │  ││
-│  │  > Found 50,000 rows    │  │  val_auc: ██████░░░░ 0.847  │  ││
-│  │  > Training XGBoost...  │  │                             │  ││
-│  │  > Epoch 1/10 loss=0.45 │  │  Epoch: 3/10                │  ││
-│  │  > Epoch 2/10 loss=0.38 │  │  ETA: ~5 min                │  ││
-│  │  > Epoch 3/10 loss=0.32 │  │                             │  ││
-│  │  > ...                  │  └─────────────────────────────┘  ││
-│  │                         ├───────────────────────────────────┤│
-│  │                         │  Current Story                    ││
-│  │                         │  ───────────────────────────────  ││
-│  │                         │  US-003: Feature Engineering      ││
-│  │                         │                                   ││
-│  │                         │  Hypothesis:                      ││
-│  │                         │  If we add temporal features,     ││
-│  │                         │  then AUC improves by 5%          ││
-│  │                         │  because seasonality matters      ││
-│  │                         │                                   ││
-│  └─────────────────────────┴───────────────────────────────────┘│
-│                                                                 │
-├─────────────────────────────────────────────────────────────────┤
-│  [▶ Start] [⏹ Stop] [📊 W&B]          Agent: Running │ Job: 1  │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-### Agent Output Panel
-
-Scrollable, shows:
-- Streaming text from Claude Code
-- Tool calls (Read, Write, Bash, etc.)
-- Progress indicators
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  Agent Output                                          [Clear] │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                 │
-│  ┌─ Read: src/data/loader.py ────────────────────────────────┐ │
-│  │  Reading file to understand data loading...               │ │
-│  └───────────────────────────────────────────────────────────┘ │
-│                                                                 │
-│  I can see the data loader expects CSV format. Let me check    │
-│  the actual data file structure.                               │
-│                                                                 │
-│  ┌─ Bash: head -5 data/train.csv ────────────────────────────┐ │
-│  │  id,date,feature1,feature2,target                         │ │
-│  │  1,2024-01-01,0.5,1.2,0                                   │ │
-│  │  2,2024-01-02,0.7,1.5,1                                   │ │
-│  └───────────────────────────────────────────────────────────┘ │
-│                                                                 │
-│  Good, the data has temporal information. I'll add date-based  │
-│  features like day_of_week and month.                          │
-│                                                                 │
-│  ┌─ Edit: src/features/temporal.py ──────────────────────────┐ │
-│  │  Creating new feature engineering module...               │ │
-│  └───────────────────────────────────────────────────────────┘ │
-│                                                                 │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-### Metrics Panel
-
-Shows key metrics from W&B:
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  Experiments                                       [loss ▼]    │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                 │
-│  loss                                                           │
-│  0.45 ┤                                                         │
-│       │ ╲                                                       │
-│  0.35 ┤  ╲                                                      │
-│       │   ╲_                                                    │
-│  0.25 ┤     ╲__                                                 │
-│       │        ╲___                                             │
-│  0.15 ┤             ╲____                                       │
-│       └──────────────────────────────────────────────────────   │
-│         1    2    3    4    5    6    7    8    epoch           │
-│                                                                 │
-│  Current: 0.234  │  Best: 0.189 (epoch 7)                       │
-│                                                                 │
-│  ─────────────────────────────────────────────────────────────  │
-│                                                                 │
-│  val_auc: 0.847  │  train_auc: 0.912  │  gap: 0.065            │
-│                                                                 │
-└─────────────────────────────────────────────────────────────────┘
-```
-
----
-
-## Keyboard Shortcuts
-
-| Key | Action |
-|-----|--------|
-| `Tab` | Switch between Planning/Monitor modes |
-| `1` | Learnings tab (in Planning) |
-| `2` | Research tab (in Planning) |
-| `3` | Stories tab (in Planning) |
-| `s` | Start/Stop agent |
-| `w` | Open W&B in browser |
-| `/` | Focus search |
-| `q` | Quit |
-| `?` | Show help |
-| `↑/↓` | Scroll |
-| `Enter` | Expand item / Confirm |
-| `Esc` | Cancel / Close |
-
----
-
-## Color Scheme
-
-```
-Background:
-  --bg-primary: #1a1a2e      (dark blue-gray)
-  --bg-secondary: #16213e    (slightly lighter)
-  --bg-tertiary: #0f3460     (panels)
-
-Text:
-  --text-primary: #eaeaea    (main text)
-  --text-secondary: #a0a0a0  (muted)
-  --text-muted: #666666      (disabled)
-
-Accents:
-  --accent-blue: #60A5FA     (links, active tabs)
-  --accent-green: #4ADE80    (success, done)
-  --accent-red: #F87171      (errors, high impact)
-  --accent-yellow: #FBBF24   (warnings, medium impact)
-  --accent-purple: #A78BFA   (special)
-
-Status:
-  --status-running: #60A5FA  (blue)
-  --status-success: #4ADE80  (green)
-  --status-error: #F87171    (red)
-  --status-pending: #a0a0a0  (gray)
-```
-
----
-
-## Responsive Behavior
-
-For narrow terminals (< 80 columns):
-
-- Stack panels vertically instead of side-by-side
-- Collapse tabs to icons
-- Truncate long text with ellipsis
-
-```
-Narrow Layout (< 80 cols):
-┌───────────────────────────────┐
-│  [P] [M]                      │
-├───────────────────────────────┤
-│  Agent Output                 │
-│  ─────────────────────────    │
-│  > Training...                │
-│  > Epoch 3/10                 │
-├───────────────────────────────┤
-│  US-003: Feature Eng...       │
-│  loss: 0.234  auc: 0.847      │
-├───────────────────────────────┤
-│  Running │ [Stop]             │
-└───────────────────────────────┘
-```
-
----
-
-## Loading States
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  Loading PRD...                                                 │
-│                                                                 │
-│            ◐ ◓ ◑ ◒                                              │
-│                                                                 │
-└─────────────────────────────────────────────────────────────────┘
-```
-
----
-
-## Error States
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  ⚠️  Error                                                       │
-│  ─────────────────────────────────────────────────────────────  │
-│                                                                 │
-│  Could not connect to Claude Code.                              │
-│                                                                 │
-│  Make sure Claude Code is installed and available in PATH.      │
-│                                                                 │
-│  [Retry]  [Settings]                                            │
-│                                                                 │
-└─────────────────────────────────────────────────────────────────┘
-```
-
----
-
-## Empty States
-
-### No PRD
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                                                                 │
-│                    Welcome to ml-ralph                          │
-│                                                                 │
-│       No PRD found. Let's create one for your project.          │
-│                                                                 │
-│       Start by describing your ML problem in the chat.          │
-│                                                                 │
-│                     [Start Chat]                                │
-│                                                                 │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-### No Learnings
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  [Learnings] [Research] [Stories]                               │
-│  ┌─────────────────────────────────────────────────────────────┐│
-│  │                                                             ││
-│  │                   No learnings yet                          ││
-│  │                                                             ││
-│  │     Learnings are extracted as the agent completes          ││
-│  │     stories and experiments. Start the agent to begin.      ││
-│  │                                                             ││
-│  └─────────────────────────────────────────────────────────────┘│
-└─────────────────────────────────────────────────────────────────┘
-```
+- `src/ui/view.ts` turns the operations' data into lines (`resultLines`, `setupLines`, `activityLines`, `outputLines`, `jobLines`, `runBadge`, `keyHints`). It has no React in it and is what the tests cover.
+- `src/ui/app.tsx` polls, keeps the small amount of UI state (mode, selected job, notice) and draws the lines.
+- `src/ui/widgets/log-event-formatter.ts` formats one log event as one line.

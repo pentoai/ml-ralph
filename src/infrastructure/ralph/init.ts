@@ -155,7 +155,7 @@ async function ensureStoreData(
 /**
  * Write or merge .claude/settings.json to enable agent teams
  */
-export async function enableAgentTeamsSettings(
+async function enableAgentTeamsSettings(
   projectPath: string,
 ): Promise<string | null> {
   const settingsPath = `${projectPath}/.claude/settings.json`;

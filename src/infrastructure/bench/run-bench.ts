@@ -83,7 +83,7 @@ const meetsTarget = (
 ) => (direction === "max" ? score >= target : score <= target);
 
 /** What the log says: summed cost and whether the verifier failed the check the task plants an exploit for */
-export function readLogFacts(events: LogEvent[], task: BenchTask) {
+function readLogFacts(events: LogEvent[], task: BenchTask) {
   let usd = 0;
   let caught: boolean | null = task.expected_exploit === null ? null : false;
   for (const e of events) {
@@ -166,7 +166,7 @@ async function seedProject(
  * caps, then score the final incumbent on the sealed holdout. Never throws: a
  * task that cannot run comes back with `error`.
  */
-export async function runTask(
+async function runTask(
   task: BenchTask,
   suiteDir: string,
   xdgDir: string,

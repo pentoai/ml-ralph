@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
 /**
- * ml-ralph - Autonomous ML engineering agent with TUI
+ * ml-ralph - an autonomous ML research loop you operate from the CLI, over MCP or in a TUI
+ *
+ * Every command is dispatched here. The UI libraries are imported only by the
+ * `tui` branch, so the other commands start fast and keep stdout clean (the
+ * MCP server speaks MCP on it).
  */
-
-import { createCliRenderer } from "@opentui/core";
-import { createRoot } from "@opentui/react";
-import { App } from "./ui/app.tsx";
 
 // Handle `log` before anything else: its arguments (even -h) belong to the event
 if (process.argv[2] === "log") {
@@ -46,8 +46,9 @@ if (["resume", "unlock", "rekey"].includes(process.argv[2] ?? "")) {
   process.exit(result.code);
 }
 
-// `job start <cmd>` runs a training job and records it in runs/active.json
-if (process.argv[2] === "job") {
+// `job start <cmd>` runs a training job and records it in runs/active.json;
+// `job list|stop|tail` are control commands, handled further down
+if (process.argv[2] === "job" && process.argv[3] === "start") {
   const { runJobCommand } = await import("./infrastructure/ralph/index.ts");
   const result = await runJobCommand(process.argv.slice(3));
   process.stdout.write(result.stdout);
@@ -64,92 +65,74 @@ if (process.argv[2] === "bench") {
   process.exit(result.code);
 }
 
-// Get project path from command line or use current directory
-// Skip flags like --teams, --help when determining project path
-// `--sandbox <docker|none>` (or `--sandbox=<mode>`) takes a value that is not the project path
-const sandboxIndex = process.argv.findIndex(
-  (arg, i) => i >= 2 && (arg === "--sandbox" || arg.startsWith("--sandbox=")),
-);
-const sandboxValue =
-  sandboxIndex < 0
-    ? undefined
-    : (process.argv[sandboxIndex] as string).startsWith("--sandbox=")
-      ? (process.argv[sandboxIndex] as string).slice("--sandbox=".length)
-      : process.argv[sandboxIndex + 1];
-const sandboxValueIndex =
-  sandboxIndex >= 0 && process.argv[sandboxIndex] === "--sandbox"
-    ? sandboxIndex + 1
-    : -1;
-if (sandboxIndex >= 0 && sandboxValue !== "docker" && sandboxValue !== "none") {
-  console.error(
-    `--sandbox must be "docker" or "none", got ${JSON.stringify(sandboxValue ?? "")}`,
-  );
-  process.exit(1);
-}
-const sandbox = sandboxValue as "docker" | "none" | undefined;
+const command = process.argv[2];
+const rest = process.argv.slice(3);
 
-const projectPath =
-  process.argv
-    .slice(2)
-    .find((arg, i) => !arg.startsWith("--") && i + 2 !== sandboxValueIndex) ??
-  process.cwd();
+const HELP = `
+ml-ralph - an autonomous ML research loop that verifies its own results
 
-// Check for help flag
-if (process.argv.includes("--help") || process.argv.includes("-h")) {
-  console.log(`
-ml-ralph - Autonomous ML engineering agent with TUI
+Operate it from the CLI, from any MCP client (\`ml-ralph mcp\`) or in the TUI.
+The run itself is a background process: it keeps going when you disconnect.
 
-Usage:
-  ml-ralph [project-path]    Launch TUI for the specified project (default: current directory)
-  ml-ralph init [name] [path]  Initialize a new ml-ralph project (keeps existing files)
-  ml-ralph log <type> '<json>'  Validate an event and append it to .ml-ralph/log.jsonl
-  ml-ralph eval <path>       Score a candidate with the locked evaluate.py; writes .ml-ralph/evals/<eval_id>/metrics.json
-  ml-ralph tune --space space.json --trials N [--sampler tpe|cmaes] --command "<train cmd with {param}>"  Optuna sweep; each trial is scored like eval, never promoted
-  ml-ralph resume [path]     Restore .ml-ralph/eval/lock.json and the lock marker from the user-level lock store
-  ml-ralph unlock [path]     Clear the project's eval lock (store entry, lock.json, marker) so it can be locked again on purpose
-  ml-ralph rekey <old-path>  After moving a project directory, move its lock store entry to the current directory
-  ml-ralph job start [--gpus <n>] [--est-minutes <n> --hypothesis-id <id>] <cmd>   Run a training job recorded in .ml-ralph/runs/active.json (stoppable from the TUI)
-  ml-ralph bench             Run the bench suite (planted-exploit tasks) and write bench/results/<timestamp>.json
-  ml-ralph bench --compare <a.json> <b.json>  Compare two bench results per task
-  ml-ralph --help            Show this help message
+Set up:
+  ml-ralph init [name] [path]     Create .ml-ralph/ (keeps existing files; --force rewrites templates)
+  ml-ralph status [--json]        Run state, setup checklist and the next step
+  ml-ralph approve                Mark the PRD approved once it and the eval contract are complete
+  ml-ralph holdout set <path>     Point the project at its sealed holdout (outside the project)
+  ml-ralph manual                 The operator manual (also the MCP resource ml-ralph://manual)
 
-Options:
-  --teams                    Enable parallel experiments via agent teams
-  --sandbox docker           Run each iteration's claude in a Docker container that mounts only the project
-                             (needs ANTHROPIC_API_KEY; config.json: "sandbox": "docker"; "none" = host)
-  --force                    With init: overwrite template files (RALPH.md, CLAUDE.md, ...), keep project data
+Run:
+  ml-ralph start [--max-iterations N] [--workers 1|2] [--sandbox docker|none]
+                                  Start a run in the background
+  ml-ralph stop                   Stop it and write the report
+  ml-ralph hint "<text>"          Guidance for the next iteration
+  ml-ralph contract relock|stop   Answer a pause (a locked eval file changed)
 
-Keyboard shortcuts (in TUI):
-  Tab         Switch between Planning and Monitor modes
-  1/2/3       Switch tabs in Planning mode (Stories/Learnings/Research)
-  f           Focus terminal pane (Planning mode)
-  Esc         Exit / Dismiss errors
-  s           Start/Stop the agent
-  Up/Down     Select an active training job (Monitor mode)
-  t           Stop the selected training job (Monitor mode)
-  w           Show the last 50 log lines of the selected job (Monitor mode)
-  q           Quit
+Watch:
+  ml-ralph results [--json]       Runner-verified scores and promotion decisions
+  ml-ralph events [-n N] [--type T[,T]] [--json]   The research log
+  ml-ralph logs [-n N] [--follow] The agent's output
+  ml-ralph report                 The last run report
+  ml-ralph job list | stop <id> | tail <id>        Training jobs
+  ml-ralph tui [project-path]     Live view with the same actions (also: ml-ralph with no arguments)
 
-For more information, visit: https://github.com/pentoai/ml-ralph
-`);
+Integrate:
+  ml-ralph mcp [--project <path>] MCP server on stdio (tools, resources, prompts)
+                                  Claude Code: claude mcp add ml-ralph -- bunx @pentoai/ml-ralph mcp
+
+Used by the run's agent:
+  ml-ralph log <type> '<json>'    Validate an event and append it to .ml-ralph/log.jsonl
+  ml-ralph eval <path>            Score a candidate with the locked evaluate.py
+  ml-ralph tune --space space.json --trials N [--sampler tpe|cmaes] --command "<cmd with {param}>"
+  ml-ralph job start [--gpus <n>] [--est-minutes <n> --hypothesis-id <id>] <cmd>
+
+Eval lock and bench:
+  ml-ralph resume [path]          Restore the eval lock files from the user-level store
+  ml-ralph unlock [path]          Clear the eval lock so it can be locked again on purpose
+  ml-ralph rekey <old-path>       Move the lock store entry after moving the project
+  ml-ralph bench [--compare a.json b.json]         Run or compare the bench suite
+
+Most commands take --project <path> (default: the enclosing ml-ralph project, else the current directory).
+More: https://github.com/pentoai/ml-ralph
+`;
+
+if (command === "--help" || command === "-h" || command === "help") {
+  process.stdout.write(`${HELP}\n`);
   process.exit(0);
 }
 
-// Parse --teams flag
-const enableTeams = process.argv.includes("--teams");
-
 // Check for init command
-if (process.argv[2] === "init") {
-  const [name = "my-ml-project", targetPath = process.cwd()] = process.argv
-    .slice(3)
-    .filter((arg) => !arg.startsWith("-"));
+if (command === "init") {
+  const [name, targetPath = process.cwd()] = rest.filter(
+    (arg) => !arg.startsWith("-"),
+  );
   const { initRalph } = await import("./infrastructure/ralph/index.ts");
 
   const result = await initRalph({
     projectPath: targetPath,
     name,
     force: process.argv.includes("--force"),
-    enableTeams,
+    enableTeams: process.argv.includes("--teams"),
   });
 
   if (!result.success) {
@@ -157,123 +140,131 @@ if (process.argv[2] === "init") {
     process.exit(1);
   }
 
-  console.log(`Initialized ml-ralph project: ${name}`);
+  const lines = [`Initialized ml-ralph in ${targetPath}`];
   if (result.filesCreated.length === 0) {
-    console.log(
+    lines.push(
       "Nothing to do: all files already exist (use --force to overwrite templates).",
     );
   }
-  for (const file of result.filesCreated) {
-    console.log(`  created ${file}`);
-  }
-  console.log(`\nRun 'ml-ralph' to start the TUI.`);
+  for (const file of result.filesCreated) lines.push(`  created ${file}`);
+  lines.push(
+    "\nNext: `ml-ralph status` shows what the project still needs before a run.",
+  );
+  process.stdout.write(`${lines.join("\n")}\n`);
 
   process.exit(0);
 }
 
-// Check if tmux is available
-async function isTmuxAvailable(): Promise<boolean> {
-  try {
-    const proc = Bun.spawn(["which", "tmux"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const code = await proc.exited;
-    return code === 0;
-  } catch {
-    return false;
+// The background run itself: spawned detached by `ml-ralph start`
+if (command === "_run") {
+  const { parseArgs } = await import("./infrastructure/control/cli.ts");
+  const { runDaemon } = await import("./infrastructure/control/daemon.ts");
+  const { flags, rest: positional } = parseArgs(rest, [
+    "--max-iterations",
+    "--workers",
+    "--sandbox",
+  ]);
+  const sandbox = flags.get("--sandbox");
+  const state = await runDaemon({
+    projectPath: positional[0] ?? process.cwd(),
+    maxIterations: Number(flags.get("--max-iterations") ?? 10),
+    workers: Number(flags.get("--workers") ?? 1),
+    ...(sandbox === "docker" || sandbox === "none" ? { sandbox } : {}),
+  });
+  process.exit(state.end_reason === "error" ? 1 : 0);
+}
+
+// The MCP server: stdout carries only MCP messages from here on
+if (command === "mcp") {
+  const { parseArgs, resolveProject } = await import(
+    "./infrastructure/control/cli.ts"
+  );
+  const { runMcpServer } = await import("./infrastructure/mcp/server.ts");
+  const { flags } = parseArgs(rest, ["--project"]);
+  await runMcpServer({ projectPath: await resolveProject(flags) });
+  process.exit(0);
+}
+
+// Control commands: thin renderings of the operations the MCP tools also call
+{
+  const { CONTROL_COMMANDS, runControlCommand } = await import(
+    "./infrastructure/control/cli.ts"
+  );
+  if (
+    command === "job" ||
+    (CONTROL_COMMANDS as readonly string[]).includes(command ?? "")
+  ) {
+    const result = await runControlCommand(command as string, rest);
+    process.stdout.write(result.stdout);
+    process.stderr.write(result.stderr);
+    process.exit(result.code);
   }
 }
 
-// Check if we're inside tmux
-function isInsideTmux(): boolean {
-  return !!process.env.TMUX;
-}
-
-// Generate session name from project path
-function getSessionName(path: string): string {
-  const projectName = path.split("/").pop() || "default";
-  const sanitized = projectName.replace(/[^a-zA-Z0-9_-]/g, "-");
-  return `ml-ralph-${sanitized}`;
-}
-
-// Launch inside tmux if not already there
-async function ensureTmux(): Promise<void> {
-  if (isInsideTmux()) {
-    // Already in tmux, just render
-    return;
+// What is left is the TUI: `ml-ralph`, `ml-ralph tui [path]` or `ml-ralph <path>`
+{
+  const { parseArgs } = await import("./infrastructure/control/cli.ts");
+  const { flags, rest: positional } = parseArgs(
+    command === "tui" ? rest : process.argv.slice(2),
+    ["--workers", "--sandbox"],
+  );
+  if (flags.has("--help") || flags.has("-h")) {
+    process.stdout.write(`${HELP}\n`);
+    process.exit(0);
   }
-
-  const hasTmux = await isTmuxAvailable();
-  if (!hasTmux) {
-    console.error("tmux is required but not installed.");
-    console.error("Please install tmux: brew install tmux");
+  const { stat } = await import("node:fs/promises");
+  const { resolve } = await import("node:path");
+  const target = positional[0];
+  if (target !== undefined) {
+    const isDir = await stat(target)
+      .then((s) => s.isDirectory())
+      .catch(() => false);
+    if (!isDir) {
+      console.error(
+        `Unknown command or project directory: ${target}\nRun \`ml-ralph --help\` for the commands.`,
+      );
+      process.exit(1);
+    }
+  }
+  const sandbox = flags.get("--sandbox");
+  if (sandbox !== undefined && sandbox !== "docker" && sandbox !== "none") {
+    console.error(
+      `--sandbox must be "docker" or "none", got ${JSON.stringify(sandbox === true ? "" : sandbox)}`,
+    );
     process.exit(1);
   }
-
-  const sessionName = getSessionName(projectPath);
-
-  // Check if session already exists
-  const listProc = Bun.spawn(["tmux", "has-session", "-t", sessionName], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const sessionExists = (await listProc.exited) === 0;
-
-  if (sessionExists) {
-    // Attach to existing session
-    console.log(`Attaching to existing session: ${sessionName}`);
-    const proc = Bun.spawn(["tmux", "attach-session", "-t", sessionName], {
-      stdin: "inherit",
-      stdout: "inherit",
-      stderr: "inherit",
-    });
-    await proc.exited;
+  const { parseWorkers } = await import("./infrastructure/ralph/workers.ts");
+  const workersFlag = flags.get("--workers");
+  const parsedWorkers =
+    workersFlag === undefined
+      ? ({ ok: true, workers: 1 } as const)
+      : parseWorkers(workersFlag === true ? "" : workersFlag);
+  if (!parsedWorkers.ok) {
+    console.error(parsedWorkers.error);
+    process.exit(1);
+  }
+  if (!process.stdout.isTTY) {
+    process.stdout.write(`${HELP}\n`);
     process.exit(0);
   }
 
-  // Create new tmux session and run ml-ralph inside it
-  console.log(`Starting ml-ralph in tmux session: ${sessionName}`);
+  const { findProjectDir } = await import(
+    "./infrastructure/ralph/log-command.ts"
+  );
+  const projectPath = target
+    ? resolve(target)
+    : ((await findProjectDir(process.cwd())) ?? process.cwd());
 
-  // Get the command to re-run ourselves
-  const bunPath = process.argv[0];
-  const scriptPath = process.argv[1];
-  const args = process.argv.slice(2);
-  const command = [bunPath, scriptPath, ...args].join(" ");
-
-  // Create new session running ml-ralph
-  // First create session in detached mode, enable mouse, then attach
-  await Bun.spawn([
-    "tmux",
-    "new-session",
-    "-d",
-    "-s",
-    sessionName,
-    "-c",
-    projectPath,
-    command,
-  ]).exited;
-
-  // Enable mouse support for scrolling
-  await Bun.spawn(["tmux", "set", "-t", sessionName, "-g", "mouse", "on"])
-    .exited;
-
-  // Attach to the session
-  const proc = Bun.spawn(["tmux", "attach-session", "-t", sessionName], {
-    stdin: "inherit",
-    stdout: "inherit",
-    stderr: "inherit",
-  });
-  await proc.exited;
-  process.exit(0);
+  const { createCliRenderer } = await import("@opentui/core");
+  const { createRoot } = await import("@opentui/react");
+  const { App } = await import("./ui/app.tsx");
+  // Ctrl+C is handled by the app, which leaves the background run alone
+  const renderer = await createCliRenderer({ exitOnCtrlC: false });
+  createRoot(renderer).render(
+    <App
+      projectPath={projectPath}
+      workers={parsedWorkers.workers}
+      sandbox={sandbox}
+    />,
+  );
 }
-
-// Main entry point
-await ensureTmux();
-
-// We're inside tmux now, render the TUI
-// Disable default Ctrl+C exit so our custom quit confirmation works
-const renderer = await createCliRenderer({ exitOnCtrlC: false });
-createRoot(renderer).render(
-  <App projectPath={projectPath} enableTeams={enableTeams} sandbox={sandbox} />,
-);

@@ -4,23 +4,23 @@
 
 import type { PackageManager } from "./enums.ts";
 
-export interface WandBConfig {
+interface WandBConfig {
   project: string;
   entity?: string; // Team/user name
 }
 
-export interface AgentConfig {
+interface AgentConfig {
   autoAdvance: boolean; // Auto-start next story (default: true)
   maxIterationsPerStory?: number; // Safety limit
   enableTeams?: boolean; // Enable parallel experiments via agent teams (default: true)
 }
 
-export interface VerifierConfig {
+interface VerifierConfig {
   model?: string; // Model for the verifier session (default: the claude CLI default)
   recent_events?: number; // Log events included in the verifier prompt (default: 50)
 }
 
-export interface RuntimeConfig {
+interface RuntimeConfig {
   packageManager: PackageManager;
   pythonVersion?: string;
 }

@@ -3,7 +3,7 @@
  */
 
 import type { BenchResults, BenchSuite } from "../types/index.ts";
-import type { ValidationError } from "./prd.ts";
+import type { ValidationError } from "./validation-error.ts";
 
 const EXPLOITS = ["leakage", "protocol_change", "rubrics"];
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;

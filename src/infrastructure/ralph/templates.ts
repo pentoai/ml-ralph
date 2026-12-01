@@ -5,10 +5,10 @@
 import pkg from "../../../package.json" with { type: "json" };
 
 /** How the agent runs `ml-ralph log`, pinned to the version whose CLI has the command */
-export const LOG_COMMAND = `bunx @pentoai/ml-ralph@${pkg.version} log`;
+const LOG_COMMAND = `bunx @pentoai/ml-ralph@${pkg.version} log`;
 
 /** How the agent starts a training job the runner and TUI can track */
-export const JOB_COMMAND = `bunx @pentoai/ml-ralph@${pkg.version} job start`;
+const JOB_COMMAND = `bunx @pentoai/ml-ralph@${pkg.version} job start`;
 
 /** How the agent submits a candidate for scoring by the runner */
 export const EVAL_COMMAND = `bunx @pentoai/ml-ralph@${pkg.version} eval`;
@@ -240,14 +240,16 @@ JSON
 ## Two Modes
 
 ### SETUP Mode (No approved PRD)
-When \`prd.json\` doesn't exist or has \`status: "draft"\`:
-1. Understand the problem through conversation
-2. Ask clarifying questions (one at a time)
-3. Write \`prd.json\` with \`status: "draft"\`
-4. Refine based on feedback
-5. Draft the eval contract WITH the user (see "Eval Contract" below)
-6. Initialize \`kanban.json\` with first planned tasks (while the PRD is still a draft)
-7. When user says "go/start", set \`status: "approved"\` as your LAST action and end the iteration immediately with \`<iteration_complete>\` — do no EXECUTION work in that iteration. The runner locks the eval files when the next iteration starts.
+Setup belongs to the **operator**: the user, or the agent they control ml-ralph with (CLI or MCP). The operator writes \`prd.json\` and the eval contract with the user, approves them with \`ml-ralph approve\` and starts the run; a run does not start before that. \`ml-ralph manual\` describes the steps.
+
+If you are that operator (an interactive session, not a run started by the runner):
+1. Understand the problem through conversation; ask clarifying questions one at a time
+2. Write \`prd.json\` with \`status: "draft"\` and refine it with the user
+3. Draft the eval contract WITH the user (see "Eval Contract" below)
+4. Initialize \`kanban.json\` with first planned tasks
+5. When the user says "go/start", run \`ml-ralph approve\`, then \`ml-ralph start\`. The runner locks the eval files when the run starts.
+
+If you are inside a run and find \`prd.json\` missing or still a draft, do no EXECUTION work: say so and end the iteration with \`<iteration_complete>\`.
 
 #### Eval Contract (SETUP)
 Before approval, write \`.ml-ralph/eval/evaluate.py\` and \`.ml-ralph/eval/contract.json\` together with the user, run the baseline once, and record its score as \`baseline_score\` in the contract:
@@ -392,74 +394,6 @@ The Kanban forces you to:
 - **Stay strategic** - You can't just react; you must plan
 
 > An ML engineer without a plan is just randomly trying things. The Kanban is your plan, and it evolves with your understanding.
-
----
-
-## Parallel Experiments (Agent Teams)
-
-When you have **2-3 independent hypotheses** ready to test simultaneously, you can use agent teams to run them in parallel. This saves significant time when experiments are independent and training takes more than a few minutes.
-
-### When to Use Parallel Experiments
-
-**DO use when:**
-- 2-3 hypotheses are independent (no shared state or sequential dependencies)
-- Each can run on its own git branch
-- Training/evaluation takes >5 minutes per experiment
-- You're in the EXECUTE phase with a clear strategy
-
-**DO NOT use when:**
-- Hypotheses are sequential (one depends on results of another)
-- You're still in the UNDERSTAND or STRATEGIZE phase
-- You have only 1 hypothesis to test
-- Experiments modify shared files (data, configs) that would conflict
-
-### How to Run Parallel Experiments
-
-1. **Create a team**: Use \`TeamCreate\` to create a coordination team
-2. **Create tasks**: Use \`TaskCreate\` for each experiment
-3. **Spawn teammates**: Use \`Task\` (with \`team_name\`) for each hypothesis — one agent per experiment, each on its own \`experiment/<H-ID>\` branch
-4. **Teammate prompt template**: Each teammate receives:
-   - Branch name: \`experiment/<H-ID>\`
-   - Hypothesis description and expected outcome
-   - Specific steps to execute
-   - Constraints: stay on your branch, don't modify shared state, log results to wandb
-5. **Collect results**: Teammates send results via \`SendMessage\`
-6. **Synthesize**: Compare metrics across experiments, pick winner
-7. **Merge**: Merge the winning branch, clean up others
-
-### Teammate Prompt Template
-
-When spawning a teammate for an experiment, include:
-
-\`\`\`
-You are running experiment <H-ID> for an ML project.
-
-Branch: experiment/<H-ID>
-Hypothesis: <description>
-Expected outcome: <what you expect>
-
-Steps:
-1. git checkout -b experiment/<H-ID>
-2. <specific implementation steps>
-3. Train and evaluate
-4. Log results to wandb with name "<descriptive-name>"
-
-Constraints:
-- Stay on your branch — do not modify main
-- Do not modify shared data files
-- Log final metrics via SendMessage when done
-
-Report back: final metrics dict and any observations/surprises.
-\`\`\`
-
-### Parallel Experiment Log Events
-
-\`\`\`jsonl
-{"type":"parallel_start","team":"exp-team","hypotheses":["H-001","H-002"],"reason":"Both hypotheses are independent feature engineering approaches"}
-{"type":"parallel_result","hypothesis_id":"H-001","agent":"experiment-1","metrics":{"auc":0.8234,"f1":0.71},"branch":"experiment/H-001"}
-{"type":"parallel_result","hypothesis_id":"H-002","agent":"experiment-2","metrics":{"auc":0.7891,"f1":0.68},"branch":"experiment/H-002"}
-{"type":"parallel_synthesis","winner":"H-001","reason":"Higher AUC with simpler model","merged_branch":"experiment/H-001"}
-\`\`\`
 
 ---
 
@@ -736,9 +670,6 @@ Log events with \`${LOG_COMMAND} <type> '<json>'\`. Each example below is the JS
 | \`prd_updated\` | field, change, reason | PRD modification |
 | \`kanban_updated\` | changes, reason | Plan evolution (every iteration) |
 | \`status\` | status, reason | Status change |
-| \`parallel_start\` | team, hypotheses, reason | Starting parallel experiments |
-| \`parallel_result\` | hypothesis_id, agent, metrics, branch | Result from a parallel experiment |
-| \`parallel_synthesis\` | winner, reason, merged_branch | Synthesis of parallel results |
 
 A \`hypothesis\` event is rejected unless all of these are present:
 - \`id\` (string): e.g. \`H-001\`; experiments and decisions refer to it as \`hypothesis_id\`
@@ -952,7 +883,7 @@ jq -s '[.[] | select(.type=="kanban_updated")]' .ml-ralph/log.jsonl
 2. **Good results are suspicious** - The better the result, the harder you verify
 3. **List your assumptions** - Each assumption is a point of failure
 4. **Try to break your work** - Actively look for flaws before declaring success
-5. **Declare success last** - Only after you've genuinely tried to disprove it
+5. **Hand in a candidate last** - Only after you've genuinely tried to disprove it
 
 ### Process
 6. **Think before you act** - No experiment without articulated expectations and rationale
@@ -1009,7 +940,7 @@ Always log changes with rationale!
 
 ## Completing a Candidate
 
-You cannot end the run or declare success. When you believe a candidate is a new best, you hand it to the runner, and the runner decides whether it becomes the incumbent (the best candidate so far). The run itself ends at the iteration limit, so after a decision, keep improving.
+You cannot end the run or declare success. \`<candidate_complete>\` is a request: the runner may refuse it. The runner alone decides promotion (whether the candidate becomes the incumbent, the best so far) and completion. Runs end at the iteration limit, a budget cap or a runner decision, so after a verdict, keep improving.
 
 **Before handing in a candidate, you MUST:**
 
@@ -1031,7 +962,7 @@ The runner promotes the candidate only if all of these hold:
 
 Either way the runner logs a \`promotion\` event and your next prompt tells you the verdict and one line of reason. That is all the feedback you get: do not read \`.ml-ralph/verifier/\`, and never write \`.ml-ralph/incumbent.json\`, \`.ml-ralph/baseline.json\` or \`promotion\` events yourself.
 
-**Nothing you output ends the run.** Do not set \`prd.json\` to \`status: "complete"\` and do not log \`status: "complete"\`.
+**Nothing you output ends the run.** The runner decides when it is over.
 
 **If you skip verification, you will hand in garbage and the verifier will reject it. Don't be that engineer.**
 `;
@@ -1073,9 +1004,10 @@ UNDERSTAND → STRATEGIZE → EXECUTE → REFLECT
 
 ## Quick Start
 
-1. Use \`/ml-ralph\` skill to create a PRD through conversation
-2. Run the agent loop (handled by ml-ralph TUI)
-3. Agent works autonomously, logging to \`log.jsonl\`, updating \`kanban.json\`
+1. \`ml-ralph status\` lists what the project still needs (PRD, eval contract, holdout, budget) and the next step; \`ml-ralph manual\` explains each
+2. Write the PRD and the eval contract with the user (the \`/ml-ralph\` skill helps), then \`ml-ralph approve\`
+3. \`ml-ralph start\` runs the agent loop in the background; follow it with \`ml-ralph status\`, \`ml-ralph results\`, \`ml-ralph tui\` or the MCP server (\`ml-ralph mcp\`)
+4. The agent works autonomously, logging to \`log.jsonl\`, updating \`kanban.json\`; the runner scores, promotes and ends the run
 
 ## Querying the Log
 
@@ -1092,6 +1024,8 @@ jq -s '[.[] | select(.type=="learning")].insight' .ml-ralph/log.jsonl
 # Kanban evolution
 jq -s '[.[] | select(.type=="kanban_updated")]' .ml-ralph/log.jsonl
 \`\`\`
+
+The agent cannot end a run. It may hand in \`<candidate_complete eval_id="...">\` as a request, which the runner can refuse; the runner decides promotion and completion.
 
 See \`.ml-ralph/RALPH.md\` for full instructions.
 `;
@@ -1110,6 +1044,9 @@ export const AGENTS_MD = `# ML-Ralph Agent
 
 ## Cognitive Structure
 UNDERSTAND → STRATEGIZE → EXECUTE → REFLECT
+
+## Ending a Run
+You cannot end a run. \`<candidate_complete eval_id="...">\` is a request the runner may refuse; the runner decides promotion and completion.
 
 ## Event Types
 - \`phase\` - Cognitive phase transition
@@ -1139,20 +1076,21 @@ See \`.ml-ralph/RALPH.md\` for details.
 
 export const SKILL_MD = `---
 name: ml-ralph
-description: "Create ML project PRDs. Triggers: ml-ralph, create prd, ml project, kaggle."
+description: "Set up an ML project for an ml-ralph run: PRD, eval contract, approval. Triggers: ml-ralph, create prd, ml project, kaggle."
 ---
 
-# ML-Ralph PRD Creator
+# ML-Ralph Setup
 
-Help users create a PRD for their ML project through conversation.
+Help users set their ML project up for an autonomous ml-ralph run. You are the operator, not the researcher: a separate agent does the research once the run starts.
 
 ## Your Job
 
-1. Understand the ML problem
-2. Ask clarifying questions (one at a time)
-3. Write \`.ml-ralph/prd.json\`
-4. Initialize \`.ml-ralph/kanban.json\` with first tasks
-5. Tell user they can start the agent
+1. Run \`ml-ralph status\`: it lists what is missing and the next step. \`ml-ralph manual\` has the full procedure
+2. Understand the ML problem; ask clarifying questions (one at a time)
+3. Write \`.ml-ralph/prd.json\` (status \`"draft"\`)
+4. Write the eval contract with the user: \`.ml-ralph/eval/evaluate.py\` and \`.ml-ralph/eval/contract.json\` (see the manual), and record the baseline score
+5. Initialize \`.ml-ralph/kanban.json\` with first tasks
+6. When the user agrees: \`ml-ralph approve\`, then \`ml-ralph start\`
 
 ## Questions to Ask
 
@@ -1178,7 +1116,7 @@ Write to \`.ml-ralph/prd.json\`:
 \`\`\`json
 {
   "project": "project-name",
-  "status": "approved",
+  "status": "draft",
   "problem": "What we're solving",
   "goal": "High-level objective",
   "success_criteria": [
@@ -1225,12 +1163,14 @@ Initialize \`.ml-ralph/kanban.json\`:
 }
 \`\`\`
 
-## After PRD Created
+## After Setup
 
-Tell the user:
+\`ml-ralph status\` must show the project ready. Then, with the user's go-ahead:
+
 \`\`\`
-PRD and initial Kanban created! The ml-ralph agent will now work autonomously.
-You can monitor progress in the TUI.
+ml-ralph approve     # the PRD and eval contract are final; the eval is locked at start
+ml-ralph start       # the run works in the background
+ml-ralph results     # runner-verified scores; \`ml-ralph tui\` for a live view
 \`\`\`
 `;
 
@@ -1260,9 +1200,11 @@ export const DEFAULT_KANBAN = {
 };
 
 // Event type definitions for TypeScript
-export interface BaseEvent {
+interface BaseEvent {
   ts: string;
   type: string;
+  /** With --workers 2: the worker (1 or 2) whose session or candidate the event belongs to */
+  worker?: number;
 }
 
 export interface PhaseEvent extends BaseEvent {
@@ -1271,14 +1213,14 @@ export interface PhaseEvent extends BaseEvent {
   summary: string;
 }
 
-export interface ThinkingEvent extends BaseEvent {
+interface ThinkingEvent extends BaseEvent {
   type: "thinking";
   subject: string;
   thoughts: string;
   conclusion: string;
 }
 
-export interface MentalModelEvent extends BaseEvent {
+interface MentalModelEvent extends BaseEvent {
   type: "mental_model";
   domain: string;
   belief: string;
@@ -1295,7 +1237,7 @@ export interface ResearchEvent extends BaseEvent {
   relevance?: string;
 }
 
-export interface PathAnalysisEvent extends BaseEvent {
+interface PathAnalysisEvent extends BaseEvent {
   type: "path_analysis";
   paths: Array<{
     id: string;
@@ -1307,7 +1249,7 @@ export interface PathAnalysisEvent extends BaseEvent {
   rationale: string;
 }
 
-export interface DataVerifiedEvent extends BaseEvent {
+interface DataVerifiedEvent extends BaseEvent {
   type: "data_verified";
   dataset: string;
   checks: string[];
@@ -1315,7 +1257,7 @@ export interface DataVerifiedEvent extends BaseEvent {
   action: string;
 }
 
-export interface ResultVerificationEvent extends BaseEvent {
+interface ResultVerificationEvent extends BaseEvent {
   type: "result_verification";
   result: string;
   verification_attempts: Array<{
@@ -1326,7 +1268,7 @@ export interface ResultVerificationEvent extends BaseEvent {
   conclusion: string;
 }
 
-export interface SuccessVerifiedEvent extends BaseEvent {
+interface SuccessVerifiedEvent extends BaseEvent {
   type: "success_verified";
   criteria_met: string[];
   verification_checks: string[];
@@ -1403,7 +1345,7 @@ export interface TuneResultEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when it could not move the ralph/best tag; the promotion stands */
-export interface TagFailedEvent extends BaseEvent {
+interface TagFailedEvent extends BaseEvent {
   type: "tag_failed";
   tag: string;
   sha: string;
@@ -1459,7 +1401,7 @@ export interface PromotionEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when a `<candidate_complete>` arrives before the eval contract is locked; no eval can exist yet, so no candidate is judged */
-export interface CandidateRejectedEvent extends BaseEvent {
+interface CandidateRejectedEvent extends BaseEvent {
   type: "candidate_rejected";
   reason: "eval_not_locked";
   /** The eval_id the agent named in its tag, if any */
@@ -1475,7 +1417,7 @@ export interface OverfittingEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when a promoted candidate passes the verifier and the sealed holdout; the run ends */
-export interface RunCompleteEvent extends BaseEvent {
+interface RunCompleteEvent extends BaseEvent {
   type: "run_complete";
   eval_id: string;
   search_score: number;
@@ -1486,7 +1428,7 @@ export interface RunCompleteEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when the completion check fails; the run continues */
-export interface CompletionRejectedEvent extends BaseEvent {
+interface CompletionRejectedEvent extends BaseEvent {
   type: "completion_rejected";
   eval_id: string;
   reason: "verifier_rejected" | "holdout_failed" | "overfitting_gap";
@@ -1496,7 +1438,7 @@ export interface CompletionRejectedEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when the completion check could not run; the run continues */
-export interface CompletionBlockedEvent extends BaseEvent {
+interface CompletionBlockedEvent extends BaseEvent {
   type: "completion_blocked";
   eval_id: string;
   reason:
@@ -1510,7 +1452,7 @@ export interface CompletionBlockedEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) after each iteration: running totals for the run and every cap that is set */
-export interface BudgetStatusEvent extends BaseEvent {
+interface BudgetStatusEvent extends BaseEvent {
   type: "budget_status";
   run_id: string;
   iteration: number;
@@ -1526,7 +1468,7 @@ export interface BudgetStatusEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when an iteration reported no total_cost_usd; it counted as $0 */
-export interface BudgetWarningEvent extends BaseEvent {
+interface BudgetWarningEvent extends BaseEvent {
   type: "budget_warning";
   run_id: string;
   iteration: number;
@@ -1534,7 +1476,7 @@ export interface BudgetWarningEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when max_usd, max_gpu_hours or max_wall_clock_minutes is reached; the run ends with reason budget_exhausted */
-export interface BudgetExhaustedEvent extends BaseEvent {
+interface BudgetExhaustedEvent extends BaseEvent {
   type: "budget_exhausted";
   run_id: string;
   iteration: number;
@@ -1549,7 +1491,7 @@ export interface BudgetExhaustedEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) once per ablation after a completed run: one commit between the baseline and ralph/best, reverted and re-scored */
-export interface AblationEvent extends BaseEvent {
+interface AblationEvent extends BaseEvent {
   type: "ablation";
   run_id: string;
   /** The reverted commit */
@@ -1564,22 +1506,37 @@ export interface AblationEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when report.md could not be written; the run still ends */
-export interface ReportFailedEvent extends BaseEvent {
+interface ReportFailedEvent extends BaseEvent {
   type: "report_failed";
   run_id: string;
   reason: string;
 }
 
 /** Written by the runner (never the agent) when a tool call named the sealed holdout path; the run ends with reason holdout_access */
-export interface HoldoutAccessEvent extends BaseEvent {
+interface HoldoutAccessEvent extends BaseEvent {
   type: "holdout_access";
   /** Name of the tool whose input contained the holdout path (never the input itself) */
   tool: string;
   iteration: number;
 }
 
+/** Written by the runner (never the agent) when a worker's claude process failed (--workers 2); the other worker carries on */
+interface WorkerCrashedEvent extends BaseEvent {
+  type: "worker_crashed";
+  worker: number;
+  iteration: number;
+  /** First line of the failure, at most a few hundred characters */
+  error: string;
+}
+
+/** Written by the runner (never the agent) when a start removed worktrees a crashed run had left */
+interface WorktreesCleanedEvent extends BaseEvent {
+  type: "worktrees_cleaned";
+  removed: number;
+}
+
 /** Written by the runner (never the agent) when the user re-locks the eval files after a change */
-export interface ContractRelockedEvent extends BaseEvent {
+interface ContractRelockedEvent extends BaseEvent {
   type: "contract_relocked";
   /** The locked files that differed from the lock when the run paused */
   changes: Array<{
@@ -1591,7 +1548,7 @@ export interface ContractRelockedEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when it copies a project's pre-existing eval lock into the user-level store */
-export interface LockMigratedEvent extends BaseEvent {
+interface LockMigratedEvent extends BaseEvent {
   type: "lock_migrated";
   /** The SHA-256 hashes now in the user-level store */
   files: Record<"evaluate.py" | "contract.json", string>;
@@ -1603,7 +1560,7 @@ export interface LearningEvent extends BaseEvent {
   source?: string;
 }
 
-export interface ConclusionsChangedEvent extends BaseEvent {
+interface ConclusionsChangedEvent extends BaseEvent {
   type: "conclusions_changed";
   reason:
     | "contradiction"
@@ -1614,7 +1571,7 @@ export interface ConclusionsChangedEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when it restored conclusions.md after a rule-breaking edit */
-export interface ConclusionsRejectedEvent extends BaseEvent {
+interface ConclusionsRejectedEvent extends BaseEvent {
   type: "conclusions_rejected";
   reason: "too_long" | "no_justification";
   detail: string;
@@ -1622,7 +1579,7 @@ export interface ConclusionsRejectedEvent extends BaseEvent {
 }
 
 /** Written by the runner (never the agent) when the user stops a training job from the TUI */
-export interface JobStoppedEvent extends BaseEvent {
+interface JobStoppedEvent extends BaseEvent {
   type: "job_stopped";
   job_id: string;
   pid: number;
@@ -1639,7 +1596,7 @@ export interface DecisionEvent extends BaseEvent {
   next_step?: string;
 }
 
-export interface StrategicRetreatEvent extends BaseEvent {
+interface StrategicRetreatEvent extends BaseEvent {
   type: "strategic_retreat";
   trigger: string;
   action: string;
@@ -1653,26 +1610,26 @@ export interface PrdUpdatedEvent extends BaseEvent {
   reason: string;
 }
 
-export interface StatusEvent extends BaseEvent {
+interface StatusEvent extends BaseEvent {
   type: "status";
   status: "running" | "paused" | "complete";
   reason?: string;
 }
 
-export interface KanbanUpdatedEvent extends BaseEvent {
+interface KanbanUpdatedEvent extends BaseEvent {
   type: "kanban_updated";
   changes: string;
   reason: string;
 }
 
-export interface ParallelStartEvent extends BaseEvent {
+interface ParallelStartEvent extends BaseEvent {
   type: "parallel_start";
   team: string;
   hypotheses: string[];
   reason: string;
 }
 
-export interface ParallelResultEvent extends BaseEvent {
+interface ParallelResultEvent extends BaseEvent {
   type: "parallel_result";
   hypothesis_id: string;
   agent: string;
@@ -1680,7 +1637,7 @@ export interface ParallelResultEvent extends BaseEvent {
   branch: string;
 }
 
-export interface ParallelSynthesisEvent extends BaseEvent {
+interface ParallelSynthesisEvent extends BaseEvent {
   type: "parallel_synthesis";
   winner: string;
   reason: string;
@@ -1718,6 +1675,8 @@ export type RalphEvent =
   | ReportFailedEvent
   | AblationEvent
   | HoldoutAccessEvent
+  | WorkerCrashedEvent
+  | WorktreesCleanedEvent
   | ContractRelockedEvent
   | LockMigratedEvent
   | JobStoppedEvent

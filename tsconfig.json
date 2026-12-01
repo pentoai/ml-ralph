@@ -20,6 +20,7 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
+    "isolatedModules": true,
 
     // Some stricter flags
     "noUnusedLocals": true,
@@ -34,6 +35,6 @@
       "@ui/*": ["./src/ui/*"]
     }
   },
-  "include": ["src/**/*"],
+  "include": ["src/**/*", "tests/**/*", "scripts/**/*", "test-setup.ts"],
   "exclude": ["node_modules"]
 }

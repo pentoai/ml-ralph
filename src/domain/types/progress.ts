@@ -4,18 +4,18 @@
 
 import type { EvidenceType, ProgressDecision, StoryType } from "./enums.ts";
 
-export interface Evidence {
+interface Evidence {
   type: EvidenceType;
   description: string;
   reference: string; // URL, path, or ID
 }
 
-export interface BacklogChange {
+interface BacklogChange {
   change: string; // What changed
   reason: string; // Why
 }
 
-export interface ProgressEvaluation {
+interface ProgressEvaluation {
   datasetSplit: string; // e.g., "train/val 80/20"
   metric: string; // Primary metric name
   baseline: string; // Baseline value
@@ -48,17 +48,4 @@ export interface ProgressEntry {
 
   // Backlog updates (if any)
   backlogChanges?: BacklogChange[];
-}
-
-/**
- * Create a new progress entry with defaults
- */
-export function createProgressEntry(
-  partial: Omit<ProgressEntry, "id" | "timestamp">,
-): ProgressEntry {
-  return {
-    ...partial,
-    id: `P-${Date.now()}`,
-    timestamp: new Date().toISOString(),
-  };
 }

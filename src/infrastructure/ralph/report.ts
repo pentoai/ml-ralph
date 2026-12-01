@@ -20,7 +20,7 @@ export type ReportEndReason =
   | "holdout_access";
 
 export const REPORTS_DIR = ".ml-ralph/reports";
-export const NO_PROMOTION_LINE = "no candidate was promoted";
+const NO_PROMOTION_LINE = "no candidate was promoted";
 const NOT_SCORED = "not scored";
 const MAX_CLAIM_CHARS = 300;
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -144,8 +144,8 @@ export function auditClaims(report: string, logText: string): string[] {
   return [...unlinked, ...auditAblations(report, logText)];
 }
 
-export const ABLATIONS_DISABLED_LINE = "Ablations disabled";
-export const NO_ABLATIONS_LINE = "No promoted changes to ablate";
+const ABLATIONS_DISABLED_LINE = "Ablations disabled";
+const NO_ABLATIONS_LINE = "No promoted changes to ablate";
 const ABLATION_HEADER = "| Reverted commit | Mean | Std | Eval | Status |";
 
 const cell = (text: string) => oneLine(text).replace(/\|/g, "/");
@@ -160,9 +160,7 @@ function ablationRow(r: AblationRow): string {
 }
 
 /** The report's Ablations section: a table linking each row to its eval, or why there is none */
-export function ablationSection(
-  outcome: AblationOutcome | undefined,
-): string[] {
+function ablationSection(outcome: AblationOutcome | undefined): string[] {
   if (!outcome) return [];
   const body =
     outcome.state === "disabled"
@@ -184,7 +182,7 @@ export function ablationSection(
  * to an `eval` event in the log whose recorded mean and std it repeats, and a
  * failed row may link only to an eval the log knows.
  */
-export function auditAblations(report: string, logText: string): string[] {
+function auditAblations(report: string, logText: string): string[] {
   const recorded = new Map<string, { mean: unknown; std: unknown }>();
   for (const e of parseLog(logText)) {
     if (e.type === "eval" && typeof e.eval_id === "string") {
@@ -279,7 +277,7 @@ async function incumbentLines(
 }
 
 /** Render report.md from the project's records */
-export async function renderReport(input: ReportInput): Promise<string> {
+async function renderReport(input: ReportInput): Promise<string> {
   const { projectPath } = input;
   const logFile = Bun.file(`${projectPath}/.ml-ralph/log.jsonl`);
   const events = parseLog((await logFile.exists()) ? await logFile.text() : "");

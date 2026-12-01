@@ -473,6 +473,13 @@ describe("parseStreamLine", () => {
   });
 });
 
+/** The locked file hashes; throws when the contract is not locked */
+async function lockedFiles(dir: string) {
+  const lock = await readEvalLock(dir);
+  if (!lock) throw new Error("expected an eval lock");
+  return lock.files;
+}
+
 describe("RalphRunner completion gate", () => {
   const CONTRACT = {
     primary_metric: "auc",
@@ -663,7 +670,7 @@ describe("RalphRunner completion gate", () => {
     );
     await Bun.write(join(dir, ".ml-ralph/eval/evaluate.py"), "print('x')\n");
     expect((await lockEvalContract(dir)).ok).toBe(true);
-    lockFiles = (await readEvalLock(dir))!.files;
+    lockFiles = await lockedFiles(dir);
     await Bun.write(
       join(dir, BASELINE_PATH),
       JSON.stringify({ ref: "b".repeat(40), recorded_at: "2000-01-01" }),

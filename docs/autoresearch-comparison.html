@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Autoresearch Loops Compared</title>
+<style>
+  :root {
+    --bg: #fbfaf7; --surface: #ffffff; --text: #1d1d1b; --muted: #66645e;
+    --border: #e4e1d9; --accent: #2f5bd3; --accent-soft: #e9eefc;
+    --good: #1f7a4d; --good-soft: #e5f4ec; --warn: #9a5b00; --warn-soft: #fbf0dc;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #151513; --surface: #1d1d1a; --text: #ecebe6; --muted: #a3a097;
+      --border: #34332e; --accent: #8aa8ff; --accent-soft: #1f2840;
+      --good: #6fcf9a; --good-soft: #17291f; --warn: #f0b860; --warn-soft: #2e2414;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #151513; --surface: #1d1d1a; --text: #ecebe6; --muted: #a3a097;
+    --border: #34332e; --accent: #8aa8ff; --accent-soft: #1f2840;
+    --good: #6fcf9a; --good-soft: #17291f; --warn: #f0b860; --warn-soft: #2e2414;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  }
+  main { max-width: 980px; margin: 0 auto; padding: 40px 16px 64px; }
+  h1 { font-size: 1.9rem; line-height: 1.2; margin: 0 0 6px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.25rem; margin: 44px 0 12px; }
+  .sub { color: var(--muted); margin: 0 0 28px; font-size: 0.95rem; }
+  code { font: 0.86em ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; }
+  a { color: var(--accent); }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
+  .card h3 { margin: 0 0 2px; font-size: 1.05rem; }
+  .card .tag { color: var(--muted); font-size: 0.85rem; margin-bottom: 10px; }
+  .card p { margin: 0; font-size: 0.95rem; }
+  .card.us { border-color: var(--accent); box-shadow: inset 0 3px 0 var(--accent); }
+
+  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; min-width: 760px; font-size: 0.92rem; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  thead th { background: var(--bg); font-size: 0.85rem; position: sticky; top: 0; }
+  tbody th { font-weight: 600; width: 17%; color: var(--muted); }
+  td.us { background: var(--accent-soft); }
+  .group td, .group th { background: var(--bg); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); padding: 7px 12px; }
+  tr:last-child td, tr:last-child th { border-bottom: 0; }
+
+  footer { margin-top: 48px; color: var(--muted); font-size: 0.85rem; }
+  footer ul { padding-left: 18px; }
+
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+  .box { border-radius: 10px; padding: 16px 18px; border: 1px solid var(--border); background: var(--surface); }
+  .box h3 { margin: 0 0 8px; font-size: 1rem; }
+  .box.good h3 { color: var(--good); }
+  .box.warn h3 { color: var(--warn); }
+  .box ul { margin: 0; padding-left: 18px; }
+  .box li { margin: 6px 0; font-size: 0.95rem; }
+
+  ol.borrow li { margin: 8px 0; }
+  .verdict { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 8px; padding: 14px 18px; }
+  .verdict p { margin: 6px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>ml-ralph vs pi-autoresearch vs Karpathy's autoresearch</h1>
+  <p class="sub">All three run the same basic loop: an agent changes code, runs it, checks a number, keeps or reverts. They differ in who they trust to report that number. Snapshot from 30 Nov 2026, comparing ml-ralph <code>v0.4.29</code> (main <code>efb5881</code>) with the pi-autoresearch README and karpathy/autoresearch on master.</p>
+
+  <h2>In one line each</h2>
+  <div class="cards">
+    <div class="card">
+      <h3>karpathy/autoresearch</h3>
+      <div class="tag">A minimal recipe</div>
+      <p>One GPU, one file (<code>train.py</code>), one metric (<code>val_bpb</code>), 5 minutes per try. The rules live in <code>program.md</code>. The agent scores and judges its own work, and the loop never stops on its own.</p>
+    </div>
+    <div class="card">
+      <h3>pi-autoresearch</h3>
+      <div class="tag">The same loop as a general tool</div>
+      <p>An extension for the pi agent. It works on any command that prints <code>METRIC name=number</code>, such as test speed, bundle size or training. Its tools log, commit and revert each run, an optional <code>checks.sh</code> blocks a keep that breaks tests, and it ships dashboards.</p>
+    </div>
+    <div class="card us">
+      <h3>ml-ralph</h3>
+      <div class="tag">An ML agent that doesn't take the agent's word for results</div>
+      <p>A TUI around Claude Code. The runner computes scores itself with a locked eval. A separate verifier reviews the diff, a sealed holdout checks for overfitting, and the run has hard budgets plus an optional Docker sandbox. It has more safeguards than the other two and takes more setup.</p>
+    </div>
+  </div>
+
+  <h2>Side by side</h2>
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>karpathy/autoresearch</th><th>pi-autoresearch</th><th>ml-ralph</th></tr>
+    </thead>
+    <tbody>
+      <tr class="group"><th colspan="4">Basics</th></tr>
+      <tr><th>Form</th><td>A repo you clone (<code>train.py</code>, <code>prepare.py</code>, <code>program.md</code>)</td><td><code>pi install npm:pi-autoresearch</code></td><td class="us"><code>bunx @pentoai/ml-ralph</code>, a TUI that runs in tmux</td></tr>
+      <tr><th>Agent</th><td>Any agent: Claude, Codex, etc., with permissions off</td><td>Only pi</td><td class="us">Only Claude Code</td></tr>
+      <tr><th>Scope</th><td>Pretraining a nanochat-style GPT on a single NVIDIA GPU</td><td>Anything that reduces to one command and one number</td><td class="us">General ML projects driven by a PRD (goals, success criteria)</td></tr>
+      <tr><th>Setup effort</th><td>Very low</td><td>Low: a skill interviews you, then writes <code>.auto/</code></td><td class="us">Higher: a PRD, an eval contract plus <code>evaluate.py</code>, a lock and a holdout path</td></tr>
+
+      <tr class="group"><th colspan="4">Is the result real?</th></tr>
+      <tr><th>Who computes the score</th><td>The agent greps <code>run.log</code></td><td>The tool parses <code>measure.sh</code> output</td><td class="us">The runner (<code>ml-ralph eval</code>) runs a private copy of the locked <code>evaluate.py</code> once per seed</td></tr>
+      <tr><th>Who decides to keep a change</th><td>The agent, if <code>val_bpb</code> is strictly lower</td><td>The tool and the agent; the confidence score is advisory only</td><td class="us">The runner's promotion gate. The agent can only hand in a candidate.</td></tr>
+      <tr><th>Noise</th><td>A fixed 5-minute budget makes runs comparable</td><td>A MAD-based confidence score, colour-coded but never enforced</td><td class="us">Multiple seeds; a win must beat the reference by more than the seed std</td></tr>
+      <tr><th>Eval tampering</th><td>Only an instruction: "don't edit <code>prepare.py</code>"</td><td>Not addressed beyond reviewing scripts yourself</td><td class="us">The eval and contract are hash-locked and the lock is stored outside the project. A change pauses the run.</td></tr>
+      <tr><th>Independent review</th><td>None</td><td><code>checks.sh</code> (tests, types, lint)</td><td class="us">A read-only Claude verifier checks the diff for leakage, protocol changes and rubrics, and fails closed</td></tr>
+      <tr><th>Overfitting</th><td>Validation split only</td><td>Not addressed</td><td class="us">A sealed holdout, scored once and never shown to the agent, with a limit on the search-to-holdout gap</td></tr>
+      <tr><th>Isolation</th><td>None (you turn permissions off)</td><td>Runs with your user's permissions</td><td class="us">A best-effort holdout guard, plus an opt-in Docker sandbox where the holdout is never mounted</td></tr>
+
+      <tr class="group"><th colspan="4">Running it</th></tr>
+      <tr><th>When it stops</th><td>Never, until you interrupt ("NEVER STOP")</td><td>When you press Esc or <code>maxIterations</code> is hit (a fork adds a target value)</td><td class="us">When the runner's completion gate passes (verifier and holdout), a budget cap is hit, or max iterations is reached</td></tr>
+      <tr><th>Cost controls</th><td>None</td><td><code>maxIterations</code> and API-key limits</td><td class="us">Caps on USD, wall-clock time, GPU-hours and experiments per iteration</td></tr>
+      <tr><th>Git</th><td>A branch per run, a commit per try, <code>reset</code> on a loss</td><td>Automatic commit or revert. <code>finalize</code> splits the result into clean per-change branches.</td><td class="us">Commit before every eval, record the SHA in the metrics, tag the best with <code>ralph/best</code></td></tr>
+      <tr><th>Memory</th><td><code>results.tsv</code> and git history</td><td><code>.auto/prompt.md</code> and <code>log.jsonl</code></td><td class="us"><code>log.jsonl</code>, <code>conclusions.md</code> (300 words at most), PRD, kanban, hypotheses</td></tr>
+      <tr><th>Parallelism</th><td>None (left as an exercise)</td><td>One session per repo; a fork adds worktrees</td><td class="us">Up to 2 workers in git worktrees with a shared budget</td></tr>
+      <tr><th>Long or expensive jobs</th><td>Every run takes 5 minutes</td><td>Runs as long as your command does</td><td class="us"><code>job start</code>, GPU-hour accounting, a critique before expensive jobs, <code>tune</code> (Optuna)</td></tr>
+      <tr><th>UI and output</th><td>A TSV and a notebook</td><td>An in-editor table, a dashboard and a browser export with a share card</td><td class="us">A TUI (planning, monitor, output) and <code>report.md</code>, where every claim cites an eval ID</td></tr>
+      <tr><th>Evidence that it works</th><td>Karpathy's own runs</td><td>Wide adoption (~8k GitHub stars)</td><td class="us">A bench suite with planted exploits, <strong>not yet run live</strong></td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h2>Where ml-ralph stands</h2>
+  <div class="two">
+    <div class="box good">
+      <h3>Ahead</h3>
+      <ul>
+        <li><strong>Trust model.</strong> Neither of the others separates "the agent says it improved" from "it improved". ml-ralph has the runner compute scores, a second model check the diff, and a holdout the agent never sees.</li>
+        <li><strong>It stops on its own.</strong> The runner, not the agent, decides when a run is done, and it enforces hard spend limits. The other two run until you interrupt them.</li>
+        <li><strong>Noise is enforced, not advised.</strong> A win has to clear the seed std. pi only shows a colour, and Karpathy relies on a fixed time budget.</li>
+        <li><strong>Built for real ML work:</strong> long GPU jobs, job control, HPO, hypotheses and a written report.</li>
+      </ul>
+    </div>
+    <div class="box warn">
+      <h3>Behind</h3>
+      <ul>
+        <li><strong>Setup friction.</strong> Karpathy's version is one file and pi's skill interviews you. ml-ralph needs tmux, Claude Code, a contract, an eval script and a holdout configured outside the repo.</li>
+        <li><strong>Locked to one agent</strong> (Claude Code), and limited to ML.</li>
+        <li><strong>No public results yet.</strong> The bench suite exists but has never been run live, so the safeguards are unproven in practice.</li>
+        <li><strong>Each candidate costs more:</strong> the verifier session and holdout scoring add time and money to every promotion.</li>
+        <li><strong>Known gaps (from our own docs):</strong> in host mode the agent can still write <code>incumbent.json</code> or forge log events, and the holdout guard catches only obvious access.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>Ideas worth borrowing</h2>
+  <ol class="borrow">
+    <li><strong>A cheap deterministic gate before the verifier</strong>, like pi's <code>checks.sh</code>. Run tests, types and lint before spending money on a Claude review.</li>
+    <li><strong><code>finalize</code></strong> from pi: turn a noisy run branch into clean per-change branches that are ready for review.</li>
+    <li><strong>A simplicity criterion</strong> from Karpathy: "a tiny gain that adds ugly complexity is not worth it." This could become a rubric for the verifier.</li>
+    <li><strong>A fixed per-experiment time budget</strong> as an optional contract field, to make runs comparable on noisy targets.</li>
+    <li><strong>A shareable results view</strong>, like pi's browser export and share card, to go with <code>report.md</code>.</li>
+    <li><strong>Publish a bench baseline.</strong> It is the cheapest way to show the safeguards catch the planted exploits.</li>
+  </ol>
+
+  <h2>Bottom line</h2>
+  <div class="verdict">
+    <p><strong>Karpathy's</strong> repo is the reference idea: the right choice for trying the concept on a GPU in an afternoon.</p>
+    <p><strong>pi-autoresearch</strong> is the practical general tool: fast to start, works on any metric, and fine when a measurement you misread costs little.</p>
+    <p><strong>ml-ralph</strong> is for cases where a fake improvement is expensive, such as leakage, eval gaming or overfitting to the validation set. That trust model is the selling point. The main gap is evidence: running the bench suite and publishing the results would close it.</p>
+  </div>
+
+  <footer>
+    <p>Sources:</p>
+    <ul>
+      <li>ml-ralph: <code>README.md</code>, <code>docs/ARCHITECTURE.md</code>, <code>docs/DATA_MODELS.md</code> (main @ efb5881)</li>
+      <li><a href="https://pi-autoresearch.space/">pi-autoresearch.space</a> (an independent field guide, including its vs-karpathy page) and <a href="https://github.com/davebcn87/pi-autoresearch">github.com/davebcn87/pi-autoresearch</a> (the README is treated as authoritative where they differ)</li>
+      <li><a href="https://github.com/karpathy/autoresearch">github.com/karpathy/autoresearch</a> (README and program.md)</li>
+    </ul>
+  </footer>
+</main>
+</body>
+</html>

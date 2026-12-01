@@ -9,7 +9,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runAblations } from "./ablation.ts";
+import { runAblationPhase, runAblations } from "./ablation.ts";
 import { readLockedEval, scoreCandidate } from "./eval-command.ts";
 import { lockEvalContract } from "./eval-lock.ts";
 import { runGit } from "./git.ts";
@@ -388,10 +388,10 @@ describe("runAblations", () => {
       runId: "r2",
       maxAblations: 5,
       stopReason: () => null,
-      onRow: async () => {},
+      onRow: async () => undefined,
       wrap: (argv, options) => {
         wrapped.push({ kind: options.kind, argv });
-        return { argv, container: "fake", remove: () => {} };
+        return { argv, container: "fake", remove: () => undefined };
       },
     });
     // Two commits, two contract seeds each; every run went through the wrapper as a search eval
@@ -416,7 +416,7 @@ describe("runAblations", () => {
       runId: "r1",
       maxAblations: 5,
       stopReason: () => (calls++ >= 1 ? "budget" : null),
-      onRow: async () => {},
+      onRow: async () => undefined,
     });
     expect(outcome.state).toBe("ran");
     if (outcome.state !== "ran") return;
@@ -425,6 +425,29 @@ describe("runAblations", () => {
       "skipped:budget",
       "skipped:budget",
     ]);
+  });
+});
+
+describe("runAblationPhase", () => {
+  test("a log line that cannot be written ends the phase with report_failed, never a throw", async () => {
+    await setup({ success: 1.0 });
+    await runWith([["a.txt", "0.1"]]);
+    const logged: Array<Record<string, unknown>> = [];
+    const outcome = await runAblationPhase({
+      projectPath: dir,
+      runId: "r3",
+      maxAblations: 5,
+      dockerBin: null,
+      stopReason: () => null,
+      log: async (event) => {
+        logged.push(event);
+        if (event.type === "ablation") throw new Error("disk full");
+        throw new Error("still full");
+      },
+    });
+    expect(outcome).toBeUndefined();
+    expect(logged.map((e) => e.type)).toEqual(["ablation", "report_failed"]);
+    expect(logged[1]?.reason).toBe("ablations: disk full");
   });
 });
 

@@ -1,0 +1,20 @@
+{
+  "threshold": 5,
+  "minTokens": 50,
+  "reporters": ["console"],
+  "ignore": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/coverage/**",
+    "**/*.test.ts",
+    "**/*.test.tsx",
+    "**/.ml-ralph/**",
+    "**/opencode/**",
+    ".agents/**",
+    ".claude/**",
+    ".codex/**",
+    "bun.lock",
+    "skills-lock.json"
+  ],
+  "format": ["typescript", "tsx", "javascript", "jsx"]
+}

@@ -1,2 +1,8 @@
 [test]
 preload = ["./test-setup.ts"]
+# `bun run test` collects line and function coverage of the logic layers and
+# scripts/coverage-check.ts gates its total (floors there). The TUI (src/ui, src/index.tsx)
+# is pinned by the e2e tests, not by unit coverage. No coverageThreshold here: Bun applies
+# it to every file separately, not to the total.
+coverageReporter = ["text", "lcov"]
+coveragePathIgnorePatterns = ["src/ui/**", "src/index.tsx", "test-setup.ts", "tests/**"]

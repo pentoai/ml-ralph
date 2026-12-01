@@ -25,7 +25,7 @@ import type { CommandWrapper } from "./sandbox.ts";
 export const FORWARD_DIR = ".ml-ralph/sandbox";
 const POLL_MS = 100;
 /** The shim treats a heartbeat older than 30 s as a dead runner */
-export const HEARTBEAT_FILE = "alive";
+const HEARTBEAT_FILE = "alive";
 const HEARTBEAT_MS = 1000;
 const REQUEST_ID = /^[a-f0-9]{8,64}$/;
 
@@ -163,7 +163,9 @@ export async function startForwarder(options: {
   };
   // The shim gives up when this stops moving, so a dead runner does not hang the agent
   const beat = () =>
-    writeFile(join(base, HEARTBEAT_FILE), String(Date.now())).catch(() => {});
+    writeFile(join(base, HEARTBEAT_FILE), String(Date.now())).catch(() => {
+      // best effort: the next beat writes it again
+    });
   await beat();
   const timer = setInterval(poll, POLL_MS);
   const heart = setInterval(beat, HEARTBEAT_MS);

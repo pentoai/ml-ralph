@@ -2,10 +2,10 @@
  * Log event validation - one schema per event type written to .ml-ralph/log.jsonl
  */
 
-import type { ValidationError } from "./prd.ts";
+import type { ValidationError } from "./validation-error.ts";
 
 /** Shape of a field value. Describes itself for error messages. */
-export type FieldSpec =
+type FieldSpec =
   | { kind: "string" }
   | { kind: "number" }
   | { kind: "enum"; values: readonly string[] }
@@ -14,7 +14,7 @@ export type FieldSpec =
   | { kind: "numberMap" }
   | { kind: "oneOf"; options: FieldSpec[] };
 
-export interface Field {
+interface Field {
   spec: FieldSpec;
   optional?: boolean;
 }
@@ -363,6 +363,14 @@ export const LOG_EVENT_SCHEMAS: Record<string, LogEventSchema> = {
   holdout_access: {
     runnerOnly: true,
     fields: { tool: str, iteration: num },
+  },
+  worker_crashed: {
+    runnerOnly: true,
+    fields: { worker: num, iteration: num, error: str },
+  },
+  worktrees_cleaned: {
+    runnerOnly: true,
+    fields: { removed: num },
   },
   critique_verdict: {
     runnerOnly: true,

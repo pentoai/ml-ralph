@@ -3,23 +3,67 @@
 [![npm version](https://img.shields.io/npm/v/@pentoai/ml-ralph.svg)](https://www.npmjs.com/package/@pentoai/ml-ralph)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-An autonomous ML engineering agent with a terminal user interface. ml-ralph automates the experiment loop — planning, execution, analysis, and learning extraction — so you can iterate on ML projects faster.
+An autonomous ML research loop that does not take the agent's word for its results. ml-ralph runs the experiment loop in the background (planning, execution, analysis, learning extraction) and scores, reviews and gates every result itself.
 
-You define your goals through a PRD. The agent works through stories autonomously, runs experiments, tracks metrics, and accumulates structured learnings across iterations.
+You operate it from the **CLI**, from any **MCP client** (Claude Code, pi, an IDE) or in a small **TUI**. All three call the same operations, and the run is a background process: it keeps going when you disconnect.
 
 ## Getting started
 
 ```bash
-bunx @pentoai/ml-ralph
+cd my-ml-project            # a git repository with at least one commit
+bunx @pentoai/ml-ralph init
+bunx @pentoai/ml-ralph status
 ```
 
-That's it. Run it inside any ML project directory and the TUI will launch in tmux.
+`status` prints a setup checklist and the one thing to do next. A project is ready when it has:
+
+1. a PRD in `.ml-ralph/prd.json` (problem, goal, success criteria);
+2. an eval contract: `.ml-ralph/eval/evaluate.py` and `.ml-ralph/eval/contract.json` (metric, seeds, thresholds, baseline score);
+3. your approval: `ml-ralph approve`;
+4. optionally, a sealed holdout outside the project (`ml-ralph holdout set <path>`) and budget caps. Without a holdout a run can promote candidates but never complete.
+
+`ml-ralph manual` explains each step. Then:
+
+```bash
+ml-ralph start --max-iterations 10   # runs in the background
+ml-ralph status                      # state, iteration, budget, next step
+ml-ralph results                     # runner-verified scores and promotions
+ml-ralph logs --follow               # the agent's output
+ml-ralph stop                        # ends the run and writes the report
+ml-ralph tui                         # live view with the same actions
+```
+
+### Let your agent operate it (MCP)
+
+`ml-ralph mcp` is an MCP server on stdio, built on the [MCP TypeScript SDK v2](https://ts.sdk.modelcontextprotocol.io/v2/) (`@modelcontextprotocol/server`). It speaks the current spec revision (2026-07-28) and still serves clients that only speak the 2025 revisions. Register it once and ask your agent to set the project up, start a run and report back:
+
+```bash
+claude mcp add ml-ralph -- bunx @pentoai/ml-ralph mcp
+```
+
+| | |
+|---|---|
+| **Tools** | `status`, `init`, `approve`, `set_holdout`, `start`, `stop`, `hint`, `results`, `events`, `output`, `report`, `jobs`, `stop_job`, `tail_job`, `resolve_contract_change` |
+| **Resources** | `ml-ralph://manual`, `status`, `results`, `prd`, `contract`, `conclusions`, `kanban`, `report` |
+| **Prompts** | `setup`, `monitor`, `report` |
+
+Tool inputs are typed (zod schemas published as JSON Schema), and read-only tools are annotated as such. Every tool takes an optional `project_path`; the default is the directory the server was started in (or `--project <path>`). The agent you operate ml-ralph with is the *operator*; the research itself is done by a separate Claude Code session the runner spawns. Control commands and tools (`start`, `stop`, `approve`, `holdout set`, `hint`, `contract`) are refused inside that research session.
 
 ### Requirements
 
 - [Bun](https://bun.sh/) v1.0+
-- [tmux](https://github.com/tmux/tmux) (`brew install tmux`)
-- [Claude Code](https://docs.anthropic.com/en/docs/claude-code) CLI, installed and authenticated
+- git, and Python for your `evaluate.py`
+- [Claude Code](https://docs.anthropic.com/en/docs/claude-code) CLI, installed and authenticated (it is the research agent)
+
+## How it is put together
+
+```
+ CLI commands ─┐
+ MCP server  ──┼─► operations ─► run store (~/.config/ml-ralph/runs/<project>/) ◄─ background run
+ TUI ──────────┘   (control/ops.ts)   state.json · control/ · output.jsonl          (RalphRunner → claude)
+```
+
+`ml-ralph start` spawns the run as a detached process. It writes its state and the agent's output to a run store outside the project and reads commands (stop, hint, contract decision, stop a job) from a queue there. The store is outside the project for the same reason the eval lock is: the research agent has full permissions in the project and must not be able to answer its own pause. See `docs/ARCHITECTURE.md`.
 
 ## The cognitive framework
 
@@ -45,7 +89,7 @@ UNDERSTAND → STRATEGIZE → EXECUTE → REFLECT
 - Verified and promising? → Strategize next step
 - Surprised or confused? → Go back to Understand
 - Stuck after 2–3 experiments? → Strategic retreat to Understand
-- All success criteria met and verified? → Complete
+- All success criteria met and verified? → Hand in a candidate; the runner decides
 
 Strategic retreat — going back to understand when stuck — is a first-class concept, not a failure. Understanding is progress.
 
@@ -55,6 +99,10 @@ Strategic retreat — going back to understand when stuck — is a first-class c
 
 The agent may change the file only with a `conclusions_changed` event whose reason is `contradiction`, `new_category`, `flipped_recommendation` or `refinement`. If an iteration leaves it over 300 whitespace-separated words, or changed without such an event, the runner restores the previous version, logs `conclusions_rejected` with the reason and says why in the next prompt.
 
+## Two workers
+
+`ml-ralph start --workers 2` runs two iteration loops at once, each with its own `claude` process in its own git worktree (`.ml-ralph/worktrees/worker-1` and `worker-2`, removed when the run ends). The default is 1; more than 2 is refused, and the project must be a git repository with at least one commit. The workers share the run budget (USD, GPU-hours and minutes are one total; `max_experiments_per_iteration` applies to each worker) and `log.jsonl`, where every event carries `worker`. They start once the eval is locked and wait for each other at the end of every iteration, where the runner merges their `conclusions.md` files by concatenation under `[worker 1]` / `[worker 2]` tags; both read the merge next. The runner then judges their candidates one at a time, so the second must beat the new best by the seed-noise margin, and `ralph/best` stays one tag. If one worker's `claude` crashes, a `worker_crashed` event is logged and the other worker carries on. A run that crashed leaves its worktrees behind; the next start removes them.
+
 ## Commit before every eval
 
 The runner keeps its copy of the eval lock hashes in `~/.config/ml-ralph/locks/`, keyed by project path, so deleting `.ml-ralph/eval/lock.json` or the marker does not unlock anything. `ml-ralph resume` restores them from the store, `ml-ralph unlock` clears the lock so you can lock again on purpose, and `ml-ralph rekey <old-path>` moves the entry after you move the project directory. `ml-ralph init --force` never touches the store.
@@ -63,11 +111,11 @@ Every eval is tied to a commit, so a metric can be reproduced from code. `ml-ral
 
 Numeric sweeps go through `ml-ralph tune --space space.json --trials N --sampler tpe|cmaes --command "<train cmd with {param}>"`: the agent chooses the space, Optuna (needs `pip install optuna`, plus `cmaes` for CMA-ES) owns the trials, and each trial is scored by the runner like `ml-ralph eval`. Trials count against the experiment, USD and wall-clock caps below. Tune never promotes; its best trial is only a candidate.
 
-When the runner promotes a candidate it force-moves the git tag `ralph/best` to the promoted commit. A candidate is rejected if HEAD moved after its eval, since the score belongs to the older commit. If the tag cannot be moved, the runner logs `tag_failed` with the error and the promotion stands. The experiments panel shows the short SHA next to each verified metric, and `—` when the eval has none.
+When the runner promotes a candidate it force-moves the git tag `ralph/best` to the promoted commit. A candidate is rejected if HEAD moved after its eval, since the score belongs to the older commit. If the tag cannot be moved, the runner logs `tag_failed` with the error and the promotion stands. `ml-ralph results` and the TUI show the short SHA next to each verified score, and `—` when the eval has none.
 
 ## When a run completes
 
-Only the runner ends a run; the agent's `<project_complete>` is ignored. After a promotion whose search score (from the runner's own eval and `metrics.json`) meets the contract's `success_threshold` in the contract's direction, the runner:
+The runner alone decides promotion and completion; the agent only hands in candidates with `<candidate_complete>`, which it may refuse. After a promotion whose search score (from the runner's own eval and `metrics.json`) meets the contract's `success_threshold` in the contract's direction, the runner:
 
 1. checks that a `holdout_path` is configured for the project in `~/.config/ml-ralph/config.json` (it is read again at every promotion, so one added mid-run is used next time);
 2. runs the independent verifier on the whole diff since the baseline commit;
@@ -75,7 +123,7 @@ Only the runner ends a run; the agent's `<project_complete>` is ignored. After a
 
 The run ends with a `run_complete` event (eval id, search score, holdout score, verifier verdict) only if the verifier approves, the holdout score meets `success_threshold` and the search-holdout gap is within `holdout_gap_threshold`.
 
-Otherwise the run continues. A failed check logs `completion_rejected` with reason `verifier_rejected`, `holdout_failed` or `overfitting_gap`; the agent's next prompt gets the verdict and one line of reason, with no scores. A check that could not run (verifier error or timeout, unreadable holdout, no `holdout_path`) logs `completion_blocked` with the error or reason `holdout_not_configured`, and the TUI shows it in the agent output (`Completion blocked for <eval_id>: holdout_not_configured (...)`; the `completion gate` tests in `src/infrastructure/ralph/runner.test.ts` assert that line). The check runs again only on a later promotion.
+Otherwise the run continues. A failed check logs `completion_rejected` with reason `verifier_rejected`, `holdout_failed` or `overfitting_gap`; the agent's next prompt gets the verdict and one line of reason, with no scores. A check that could not run (verifier error or timeout, unreadable holdout, no `holdout_path`) logs `completion_blocked` with the error or reason `holdout_not_configured`, and the agent output (`ml-ralph logs`, the TUI) shows it (`Completion blocked for <eval_id>: holdout_not_configured (...)`; the `completion gate` tests in `src/infrastructure/ralph/runner.test.ts` assert that line). The check runs again only on a later promotion.
 
 ## Run budgets
 
@@ -95,13 +143,15 @@ By default a run is limited only by the iteration count. Add any of these option
 - `max_gpu_hours` — GPU-hours used by the run's jobs: the sum of `--gpus` × runtime over jobs started with `ml-ralph job start --gpus <n> ...`, finished and running. The GPU count is self-declared (nothing is read from `nvidia-smi`), so while this key is set `job start` refuses a call without `--gpus`, and refuses any start once the run has used the cap. The runner recomputes usage every 15 s while an iteration runs and after each one; at the cap it stops running jobs and ends the run. Usage is kept per job under `.ml-ralph/budget/gpu-jobs/`, so it survives job ends and restarts; a run that predates the key starts at 0.
 - `max_experiments_per_iteration` — `ml-ralph eval` calls per iteration. Once reached, further calls exit non-zero with `experiment cap reached for this iteration (<n>)`. The runner pins the cap it read at start in the claude environment (`ML_RALPH_MAX_EXPERIMENTS`, with `ML_RALPH_ITERATION`), and eval applies the smaller of that and `config.json`; with a cap set and no iteration id, eval refuses, so it only runs inside the runner's agent session.
 
-When `max_wall_clock_minutes`, `max_usd` or `max_gpu_hours` is reached the run ends with reason `budget_exhausted` (the event's `cap` is `wall_clock`, `usd` or `gpu_hours`), logged in `log.jsonl`. After each iteration the runner logs a `budget_status` event (`usd_spent`, `elapsed_minutes`, `gpu_hours_used` when `max_gpu_hours` is set, and the caps); an iteration with no `total_cost_usd` counts as $0 and logs `budget_warning`. Each iteration's prompt states the remaining USD and minutes, the GPU-hours used and left, and the experiment cap, and the TUI header shows estimated spend and elapsed time against the caps (or `no cap`) and, with `max_gpu_hours` set, GPU-hours used vs the cap, starting from the recorded totals after a restart. An invalid cap is not shown as a cap; the named error appears on the Output tab.
+When `max_wall_clock_minutes`, `max_usd` or `max_gpu_hours` is reached the run ends with reason `budget_exhausted` (the event's `cap` is `wall_clock`, `usd` or `gpu_hours`), logged in `log.jsonl`. After each iteration the runner logs a `budget_status` event (`usd_spent`, `elapsed_minutes`, `gpu_hours_used` when `max_gpu_hours` is set, and the caps); an iteration with no `total_cost_usd` counts as $0 and logs `budget_warning`. Each iteration's prompt states the remaining USD and minutes, the GPU-hours used and left, and the experiment cap, and `ml-ralph status` and the TUI header show estimated spend and elapsed time against the caps (or `no cap`) and, with `max_gpu_hours` set, GPU-hours used vs the cap, starting from the recorded totals after a restart. An invalid cap blocks `ml-ralph start`, which names it.
+
+The holdout guard is best effort: in host mode it catches the holdout and config paths (also as `~/`, `$HOME`, `${HOME}`, a glob, or a listing of their directories) in a tool call and cannot see `setsid` daemons, shell indirection, built-up paths or scripts. For real isolation use `ml-ralph start --sandbox docker`; see "Holdout access guard" in `docs/ARCHITECTURE.md`.
 
 A restarted run keeps its `run_id` (in `.ml-ralph/budget/run.json`) and starts from the spend and elapsed time in its earlier `budget_status` events, so a restart does not reset the budget; the id is dropped only when the run ends with `max_iterations`. After `budget_exhausted`, a user stop, `contract_changed` or `holdout_access` it persists, so a restart inherits the spend and time already recorded. To continue after `budget_exhausted`, raise a cap in `config.json`; to start a fresh budget, delete `.ml-ralph/budget/run.json`. `usd_spent` includes the independent verifier's `total_cost_usd` (also recorded as `cost_usd` on its `verifier_verdict` event). A negative, zero or non-numeric cap stops the run at start with an error naming the key.
 
 ## The run report
 
-When a run ends (`run_complete`, `budget_exhausted`, `max_iterations`, `contract_changed`, `eval_gate_failed`, `holdout_access`, a user quit including `q`, or an error that stops the run) the runner writes `.ml-ralph/reports/<run id>/report.md` from its own records. It has:
+When a run ends (`run_complete`, `budget_exhausted`, `max_iterations`, `contract_changed`, `eval_gate_failed`, `holdout_access`, `ml-ralph stop`, or an error that stops the run) the runner writes `.ml-ralph/reports/<run id>/report.md` from its own records. It has:
 
 - **Problem**: `problem` from `prd.json`.
 - **Result**: the end reason; the incumbent's eval id, search score (from the runner's `metrics.json`), holdout score (`not scored` unless the completion gate scored it) and commit SHA. With no promotion it says `no candidate was promoted`.
@@ -117,20 +167,21 @@ If the report cannot be written, the runner logs `report_failed` and the run sti
 
 The agent starts training with `ml-ralph job start <cmd>` (RALPH.md tells it to). The command runs in its own process group; its pid, command, start time and log path (`.ml-ralph/runs/logs/<job id>.log`) go to `.ml-ralph/runs/active.json`, and the entry is removed when the job exits. When a run starts, entries whose pid is no longer alive are removed. A single argument runs through the shell; several arguments run the program directly. When `config.json` sets `critique_threshold_minutes`, the job needs `--est-minutes <n> --hypothesis-id <id>`, and an estimate above the threshold is critiqued first (see `docs/DATA_MODELS.md`).
 
-## Keyboard shortcuts
+## The TUI
+
+`ml-ralph tui` (or `ml-ralph` with no arguments in a terminal) shows one screen: the run state and budget, the runner-verified results (or the setup checklist while the project is not ready), the training jobs, and the research log or the agent's output. Quitting it leaves the run running.
 
 | Key | Action |
 |-----|--------|
-| `Tab` | Switch between Planning, Monitor and Output |
-| `s` | Start or stop the agent |
-| `h` | Add a hint (while running) |
-| `j`/`k` | Scroll |
-| `↑`/`↓` | Monitor: select an active training job |
-| `t` | Monitor: stop the selected job (SIGTERM, then SIGKILL after 10 seconds); logs `job_stopped` and tells the agent's next prompt. Shows `job not running` (or the error) and drops the entry if the pid is gone or the kill fails |
-| `w` | Monitor: show the last 50 lines of the selected job's log, or `log not found`. The tail follows the job (reloads every second); `j`/`k` scroll a line and `PgUp`/`PgDn` a page through all 50 lines, and `↑`/`↓` closes it |
-| `q` | Quit |
-
-`t` and `w` show `no active job` when nothing is running.
+| `s` | Start a run, or stop the active one (asks first) |
+| `+` / `-` | Iteration limit for the next run |
+| `h` | Send a hint for the next iteration (while a run is active) |
+| `o` | Switch the right panel between the research log and the agent's output |
+| `r` / `x` | While paused for a changed eval file: re-lock and continue, or end the run |
+| `↑`/`↓` | Select a training job |
+| `t` | Stop the selected job (SIGTERM, then SIGKILL after 10 seconds); the run logs `job_stopped` and tells the agent's next prompt |
+| `w` | Show the selected job's log, following it |
+| `q` | Quit the TUI |
 
 ## License
 
