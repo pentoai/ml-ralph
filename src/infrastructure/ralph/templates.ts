@@ -688,154 +688,49 @@ Start every training run or other long-running job (anything over a minute) with
 
 The wrapper stays in the foreground until the job exits, and your Bash tool times out after 2 minutes by default (10 at most); a timeout kills the wrapper, but the job runs detached in its own process group and may keep running orphaned, its \`active.json\` entry staying until the next runner start. Find such a job by its \`pid\` in \`.ml-ralph/runs/active.json\` and stop it yourself with \`kill <pid>\` (\`kill -9\` if it ignores that), or tell the user to select it in the Monitor tab and press \`t\`; you cannot press keys. So run the wrapper itself in the background with the Bash tool's \`run_in_background\` option (keep the wrapper: it is what records the job), then poll: read the job's \`logPath\` from \`.ml-ralph/runs/active.json\` and \`tail\` it, and check the background shell's output, until the entry is gone. If \`.ml-ralph/config.json\` sets \`critique_threshold_minutes\`, pass \`--est-minutes <n>\` (your honest estimate of the job's run time) and \`--hypothesis-id <id>\` (the id of a hypothesis you logged) before the command: \`${JOB_COMMAND} --est-minutes 45 --hypothesis-id H3 "python train.py"\`. Without them the wrapper refuses to start. When the estimate is above the threshold, the runner has a short read-only critique check the hypothesis against \`conclusions.md\` and the kanban first and logs \`critique_verdict\`. On \`reject\` the job does not start and the wrapper prints the one-line reason and exits non-zero: change the plan (a cheaper experiment, a different hypothesis) instead of retrying the same job. The critique costs money that counts against \`max_usd\`. Do not start training with a bare \`python\`, \`nohup\` or \`&\`. If the user stops a job, your next prompt says so: do not restart it unless the plan changes.
 
-## Experiment Tracking with wandb (MANDATORY)
+## Experiment Tracking (MANDATORY)
 
-Every experiment that involves training a model or running evaluation MUST use wandb.
+Every training run logs its curves to the tracker named in \`.ml-ralph/config.json\` under \`tracking\`:
+\`"backend": "trackio"\` (the default: local, free, nothing leaves the machine) or \`"backend": "wandb"\`
+(only when the user chose it). Use \`tracking.project\` as the project name. Without a \`tracking\`
+key, use trackio, or W&B if the config has a \`wandb\` key. Final numbers alone are not enough: curves show
+convergence, overfitting and broken training, and the config logged with each run makes it reproducible.
 
-### Why wandb is Required
-
-1. **Training curves** - You need to see loss/metrics over time, not just final numbers
-2. **Reproducibility** - Config is logged automatically
-3. **Comparison** - Easy to compare runs across hypotheses
-4. **Debugging** - When results are suspicious, you can inspect the training process
-
-### Naming Conventions
-
-Experiments MUST have descriptive names that communicate:
-- What model/approach is being tested
-- Which hypothesis it belongs to
-- Version/variant if iterating
-
-\`\`\`
-Good names:
-  "autoencoder-semantic-features"
-  "isolation-forest-baseline"
-  "hybrid-structural-v2"
-  "H003-deep-svdd-tuned"
-
-Bad names:
-  "T-019"          (task ID, not descriptive)
-  "experiment1"    (meaningless)
-  "test"           (what test?)
-  "run-final"      (which one?)
-\`\`\`
-
-### How to Use wandb
+Name each run after what it tests, with its hypothesis id: \`"H3-xgb-depth2-ratio-feats"\`, not
+\`"experiment1"\` or \`"test"\`.
 
 \`\`\`python
-import wandb
+import trackio as tracker          # backend "wandb": import wandb as tracker (same calls)
 
-# Check if logged in, use offline mode if not
-try:
-    wandb.login()
-    mode = "online"
-except:
-    mode = "offline"  # Will sync later with 'wandb sync'
-
-# Initialize with descriptive name and config
-wandb.init(
-    project="your-project-name",  # From prd.json
-    name="autoencoder-semantic-features",  # Descriptive!
-    config={
-        "hypothesis_id": "H-003",
-        "model": "autoencoder",
-        "features": "semantic",
-        "learning_rate": 0.001,
-        "epochs": 50,
-        "batch_size": 64,
-        # ... all hyperparameters
-    },
-    mode=mode
+tracker.init(
+    project="<tracking.project>",
+    name="H3-xgb-depth2-ratio-feats",
+    config={"hypothesis_id": "H3", "model": "xgboost", "max_depth": 2, "learning_rate": 0.03},
 )
-
-# Log training progress EVERY EPOCH
-for epoch in range(epochs):
-    train_loss = train_one_epoch()
-    val_loss = validate()
-
-    wandb.log({
-        "epoch": epoch,
-        "train_loss": train_loss,
-        "val_loss": val_loss,
-        # Add any other metrics you track
-    })
-
-# Log final evaluation metrics
-wandb.log({
-    "final/auc_roc": auc,
-    "final/f1": f1,
-    "final/recall_at_5pct_fpr": recall,
-    "final/inference_time_ms": inference_time,
-})
-
-# Log artifacts if useful (models, plots)
-wandb.save("model.pt")
-
-wandb.finish()
+for step, (train_loss, val_metric) in enumerate(training_steps()):
+    tracker.log({"train/loss": train_loss, "val/auc": val_metric})   # every epoch or every N rounds
+tracker.log({"final/val_auc": auc, "train_minutes": minutes})
+tracker.finish()
 \`\`\`
 
-### Integration with log.jsonl
+trackio keeps each project in one SQLite file under \`$TRACKIO_DIR\` (default
+\`~/.cache/huggingface/trackio\`); \`trackio show --project <name>\` serves a local dashboard. Install it
+with the project's package manager if it is missing (\`uv pip install trackio\`). For W&B, use
+\`mode="offline"\` when \`wandb.login()\` fails; the user can sync later.
 
-After the wandb run, log the experiment to log.jsonl with the wandb reference:
+Log curves in proportion to the run: per epoch for neural nets, every 50-100 rounds for boosted trees
+(an \`eval_set\` callback), once for a model that trains in seconds. A tracker never scores a candidate:
+the only score that counts is \`ml-ralph eval\`'s.
+
+After the run, log the experiment with its tracker run name, so a reader can find the curves:
 
 \`\`\`jsonl
-{
-  "type": "experiment",
-  "name": "autoencoder-semantic-features",
-  "hypothesis_id": "H-003",
-  "eval_id": "eval-lq3k2m-9f3a1c",
-  "wandb_run_id": "abc123xyz",
-  "wandb_url": "https://wandb.ai/user/project/runs/abc123xyz",
-  "config": {
-    "model": "autoencoder",
-    "features": "semantic",
-    "epochs": 50
-  },
-  "metrics": {
-    "auc_roc": 0.847,
-    "f1": 0.298,
-    "recall_at_5pct_fpr": 0.312
-  },
-  "observations": "Model converged quickly but F1 is low due to...",
-  "surprises": "Val loss started increasing after epoch 30 despite..."
-}
+{"type": "experiment", "name": "H3-xgb-depth2-ratio-feats", "hypothesis_id": "H3", "eval_id": "eval-lq3k2m-9f3a1c",
+ "tracking_run": "H3-xgb-depth2-ratio-feats", "config": {"max_depth": 2}, "metrics": {"auc": 0.9465},
+ "observations": "Converged by round 1200; val AUC flat after that."}
 \`\`\`
 
-### What to Log During Training
-
-| Metric | When | Why |
-|--------|------|-----|
-| \`train_loss\` | Every epoch | Track convergence |
-| \`val_loss\` | Every epoch | Detect overfitting |
-| \`learning_rate\` | If using scheduler | Debug training |
-| \`gradient_norm\` | Optional | Detect exploding/vanishing gradients |
-| Model checkpoints | Best val loss | Recovery, analysis |
-
-### What to Log at End
-
-| Metric | Required | Notes |
-|--------|----------|-------|
-| \`final/auc_roc\` | Yes | Primary metric |
-| \`final/f1\` | Yes | Balance metric |
-| \`final/recall_at_X_fpr\` | If applicable | Operating point |
-| \`final/precision\` | Yes | Completeness |
-| \`final/inference_time_ms\` | Yes | Production readiness |
-| Training time | Yes | Resource usage |
-
-### Offline Mode
-
-If wandb.login() fails (user not logged in):
-1. Use \`mode="offline"\` - wandb will save locally to \`./wandb/\`
-2. Training proceeds normally
-3. User can sync later with \`wandb sync ./wandb/offline-run-*\`
-4. TUI reads from local wandb files regardless of online/offline
-
-### Viewing Runs in TUI
-
-The TUI reads experiment data from:
-1. \`.ml-ralph/log.jsonl\` - Quick summary
-2. \`./wandb/*/files/wandb-summary.json\` - Final metrics
-3. \`./wandb/*/files/wandb-history.jsonl\` - Training curves (for graphs)
+With W&B, also set \`wandb_run_id\` and \`wandb_url\`.
 
 ---
 
@@ -1298,6 +1193,7 @@ export interface ExperimentEvent extends BaseEvent {
   name: string; // Descriptive name like "autoencoder-semantic-features"
   hypothesis_id: string;
   eval_id?: string; // Runner eval (ml-ralph eval) behind the metrics; without it the TUI shows them as unverified
+  tracking_run?: string; // Run name in the tracker (trackio or W&B) that holds the curves
   wandb_run_id?: string; // wandb run ID for linking
   wandb_url?: string; // Full wandb URL
   config?: Record<string, unknown>; // Hyperparameters and settings

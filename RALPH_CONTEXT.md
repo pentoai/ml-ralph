@@ -83,7 +83,7 @@ UNDERSTAND → STRATEGIZE → EXECUTE → REFLECT
 
 Other event types in `log.jsonl` include `thinking`, `mental_model`, `research`, `path_analysis`, `hypothesis`, `experiment`, `learning`, `decision`, `strategic_retreat`, `prd_updated`, `kanban_updated` and the older `parallel_*` events (RALPH_MD no longer asks for them). The TypeScript interfaces are at the bottom of `templates.ts`. The same events are documented in the `ralph-log-events` skill, and the file schemas are in the `ralph-file-schemas` skill. Change them together.
 
-Experiment events can carry `wandb_run_id` and `wandb_url`, . The agent is told to track every training run in W&B (using offline mode if the user is not logged in). The app has no W&B API client.
+Experiment events can carry `tracking_run`, and `wandb_run_id` and `wandb_url` for W&B. The agent is told to log every training run's curves to the tracker in `config.json` `tracking`: a local Trackio database by default (free, offline, `trackio show` for a dashboard), or W&B when the user chooses it. The app has no tracker client.
 
 ### User control
 

@@ -4,9 +4,11 @@
 
 import type { PackageManager } from "./enums.ts";
 
-interface WandBConfig {
+/** Where the agent logs training curves: a local Trackio database by default, W&B when chosen */
+interface TrackingConfig {
+  backend: "trackio" | "wandb";
   project: string;
-  entity?: string; // Team/user name
+  entity?: string; // W&B team or user name
 }
 
 interface AgentConfig {
@@ -30,8 +32,8 @@ export interface ProjectConfig {
   name: string;
   createdAt: string; // ISO timestamp
 
-  // W&B
-  wandb: WandBConfig;
+  // Experiment tracking (training curves)
+  tracking: TrackingConfig;
 
   // Agent behavior
   agent: AgentConfig;
@@ -68,7 +70,8 @@ export function createDefaultConfig(name: string): ProjectConfig {
   return {
     name,
     createdAt: new Date().toISOString(),
-    wandb: {
+    tracking: {
+      backend: "trackio",
       project: name,
     },
     agent: {

@@ -90,6 +90,19 @@ describe("validateLogEvent", () => {
     });
   });
 
+  test("an experiment names its tracker run", () => {
+    const experiment = {
+      hypothesis_id: "H-1",
+      metrics: { auc: 0.94 },
+      observations: "o",
+      tracking_run: "H-1-xgb-depth2",
+    };
+    expect(validateLogEvent("experiment", experiment).valid).toBe(true);
+    expect(errorsOf("experiment", { ...experiment, tracking_run: 3 })).toEqual([
+      { field: "tracking_run", message: "expected non-empty string" },
+    ]);
+  });
+
   test("reports nested field paths", () => {
     const errors = errorsOf("experiment", {
       hypothesis_id: "H-1",

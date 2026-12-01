@@ -58,3 +58,15 @@ describe("stale run-ending guidance", () => {
     expect(RALPH_MD).toMatch(/runner alone decides promotion/);
   });
 });
+
+describe("experiment tracking", () => {
+  test("defaults to a local tracker; W&B is optional, never required", () => {
+    expect(RALPH_MD).toContain("## Experiment Tracking (MANDATORY)");
+    expect(RALPH_MD).toContain('"backend": "trackio"');
+    expect(RALPH_MD).toContain("import trackio as tracker");
+    expect(RALPH_MD).toContain('"tracking_run"');
+    expect(RALPH_MD).not.toContain("MUST use wandb");
+    // The TUI never read W&B files; the old section said it did
+    expect(RALPH_MD).not.toContain("wandb-history.jsonl");
+  });
+});
