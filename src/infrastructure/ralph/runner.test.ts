@@ -480,6 +480,72 @@ async function lockedFiles(dir: string) {
   return lock.files;
 }
 
+/** A runner whose iterations run `body` instead of claude, recording each prompt */
+class FakeRunner extends RalphRunner {
+  prompts: string[] = [];
+  constructor(
+    config: ConstructorParameters<typeof RalphRunner>[0],
+    private body: (i: number) => Promise<string>,
+  ) {
+    super(config);
+  }
+  protected override async runIteration(prompt: string): Promise<string> {
+    this.prompts.push(prompt);
+    return this.body(this.getCurrentIteration());
+  }
+}
+interface IdleStopContext {
+  run: (
+    means: number[],
+    maxIterations?: number,
+    before?: (i: number, runner: RalphRunner) => void,
+  ) => Promise<{
+    runner: { prompts: string[] };
+    completions: RunCompleteReason[];
+    output: StreamEvent[];
+  }>;
+  dir: () => string;
+}
+
+/** The idle stop, run with the completion gate's fixtures */
+function idleStopTests(ctx: IdleStopContext) {
+  test("three iterations in a row without an eval end the run as idle", async () => {
+    const { runner, completions, output } = await ctx.run([0.85], 8);
+    // Iteration 1 evals; 2, 3 and 4 run nothing
+    expect(completions).toEqual(["idle"]);
+    expect(runner.prompts).toHaveLength(4);
+    expect(
+      output.some((e) => String(e.content).includes("No eval in 3 iterations")),
+    ).toBe(true);
+    // The run id is cleared, as after max_iterations, so the next start is a new run; the report stays
+    const [runId] = await readdir(join(ctx.dir(), ".ml-ralph/reports"));
+    const report = await Bun.file(
+      join(ctx.dir(), ".ml-ralph/reports", String(runId), "report.md"),
+    ).text();
+    expect(report).toContain("idle");
+  });
+
+  test("0 disables the idle stop", async () => {
+    await Bun.write(
+      join(ctx.dir(), ".ml-ralph/config.json"),
+      JSON.stringify({ max_idle_iterations: 0 }),
+    );
+    const { runner, completions } = await ctx.run([], 5);
+    expect(completions).toEqual(["max_iterations"]);
+    expect(runner.prompts).toHaveLength(5);
+  });
+
+  test("an iteration that got a hint does not count as idle", async () => {
+    const { runner, completions } = await ctx.run([], 8, (i, r) => {
+      if (i === 2) r.addHint("try stacking");
+    });
+    // 1 and 2 idle, 3 hinted (resets), 4, 5 and 6 idle: ends after 6
+    expect(completions).toEqual(["idle"]);
+    expect(runner.prompts).toHaveLength(6);
+    expect(runner.prompts[2]).toContain("try stacking");
+  });
+}
+
 describe("RalphRunner completion gate", () => {
   const CONTRACT = {
     primary_metric: "auc",
@@ -613,27 +679,17 @@ describe("RalphRunner completion gate", () => {
       .filter((e) => e.type === type);
   }
 
-  class FakeRunner extends RalphRunner {
-    prompts: string[] = [];
-    constructor(
-      config: ConstructorParameters<typeof RalphRunner>[0],
-      private body: (i: number) => Promise<string>,
-    ) {
-      super(config);
-    }
-    protected override async runIteration(prompt: string): Promise<string> {
-      this.prompts.push(prompt);
-      return this.body(this.getCurrentIteration());
-    }
-  }
-
   /** Each iteration hands in a new eval with the next mean in `means`; later iterations hand in nothing */
-  async function run(means: number[], maxIterations = 3) {
+  async function run(
+    means: number[],
+    maxIterations = 3,
+    before?: (i: number, runner: RalphRunner) => void,
+  ) {
     const completions: RunCompleteReason[] = [];
     const errors: string[] = [];
     const output: StreamEvent[] = [];
     const ids: string[] = [];
-    const runner = new FakeRunner(
+    const runner: FakeRunner = new FakeRunner(
       {
         projectPath: dir,
         maxIterations,
@@ -644,6 +700,7 @@ describe("RalphRunner completion gate", () => {
         onOutput: (e) => output.push(e),
       },
       async (i) => {
+        before?.(i, runner);
         const mean = means[i - 1];
         if (mean === undefined) return "<iteration_complete>";
         const id = await writeEval(mean);
@@ -769,6 +826,8 @@ describe("RalphRunner completion gate", () => {
     });
     expect(await logEvents("completion_rejected")).toEqual([]);
   });
+
+  describe("max_idle_iterations", () => idleStopTests({ run, dir: () => dir }));
 
   test("a promotion below the success criteria runs neither the verifier again nor the holdout", async () => {
     const { completions } = await run([0.85], 2);

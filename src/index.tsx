@@ -7,31 +7,36 @@
  * MCP server speaks MCP on it).
  */
 
+import {
+  type CliResult,
+  printResult,
+} from "./infrastructure/control/cli-result.ts";
+
+/** Print the whole result before exiting: a bare write then exit cuts piped output */
+async function exitWith(result: CliResult): Promise<never> {
+  await printResult(result);
+  process.exit(result.code);
+}
+
 // Handle `log` before anything else: its arguments (even -h) belong to the event
 if (process.argv[2] === "log") {
   const { runLogCommand } = await import("./infrastructure/ralph/index.ts");
   const result = await runLogCommand(process.argv.slice(3));
-  process.stdout.write(result.stdout);
-  process.stderr.write(result.stderr);
-  process.exit(result.code);
+  await exitWith(result);
 }
 
 // Handle `eval` the same way: the runner scores the candidate, the agent only submits it
 if (process.argv[2] === "eval") {
   const { runEvalCommand } = await import("./infrastructure/ralph/index.ts");
   const result = await runEvalCommand(process.argv.slice(3));
-  process.stdout.write(result.stdout);
-  process.stderr.write(result.stderr);
-  process.exit(result.code);
+  await exitWith(result);
 }
 
 // `tune` delegates a numeric sweep to Optuna; each trial is scored like `eval`
 if (process.argv[2] === "tune") {
   const { runTuneCommand } = await import("./infrastructure/ralph/index.ts");
   const result = await runTuneCommand(process.argv.slice(3));
-  process.stdout.write(result.stdout);
-  process.stderr.write(result.stderr);
-  process.exit(result.code);
+  await exitWith(result);
 }
 
 // `resume`, `unlock` and `rekey` manage the eval lock kept in the user-level store
@@ -41,9 +46,7 @@ if (["resume", "unlock", "rekey"].includes(process.argv[2] ?? "")) {
     process.argv[2] as string,
     process.argv.slice(3),
   );
-  process.stdout.write(result.stdout);
-  process.stderr.write(result.stderr);
-  process.exit(result.code);
+  await exitWith(result);
 }
 
 // `job start <cmd>` runs a training job and records it in runs/active.json;
@@ -51,18 +54,14 @@ if (["resume", "unlock", "rekey"].includes(process.argv[2] ?? "")) {
 if (process.argv[2] === "job" && process.argv[3] === "start") {
   const { runJobCommand } = await import("./infrastructure/ralph/index.ts");
   const result = await runJobCommand(process.argv.slice(3));
-  process.stdout.write(result.stdout);
-  process.stderr.write(result.stderr);
-  process.exit(result.code);
+  await exitWith(result);
 }
 
 // `bench` runs the self-benchmark suite (or compares two results files)
 if (process.argv[2] === "bench") {
   const { runBenchCommand } = await import("./infrastructure/bench/index.ts");
   const result = await runBenchCommand(process.argv.slice(3));
-  process.stdout.write(result.stdout);
-  process.stderr.write(result.stderr);
-  process.exit(result.code);
+  await exitWith(result);
 }
 
 const command = process.argv[2];
@@ -123,8 +122,7 @@ More: https://github.com/pentoai/ml-ralph
 `;
 
 if (command === "--help" || command === "-h" || command === "help") {
-  process.stdout.write(`${HELP}\n`);
-  process.exit(0);
+  await exitWith({ code: 0, stdout: `${HELP}\n`, stderr: "" });
 }
 
 // Check for init command
@@ -156,9 +154,7 @@ if (command === "init") {
   lines.push(
     "\nNext: `ml-ralph status` shows what the project still needs before a run.",
   );
-  process.stdout.write(`${lines.join("\n")}\n`);
-
-  process.exit(0);
+  await exitWith({ code: 0, stdout: `${lines.join("\n")}\n`, stderr: "" });
 }
 
 // The background run itself: spawned detached by `ml-ralph start`
@@ -201,9 +197,7 @@ if (command === "mcp") {
     (CONTROL_COMMANDS as readonly string[]).includes(command ?? "")
   ) {
     const result = await runControlCommand(command as string, rest);
-    process.stdout.write(result.stdout);
-    process.stderr.write(result.stderr);
-    process.exit(result.code);
+    await exitWith(result);
   }
 }
 
@@ -215,8 +209,7 @@ if (command === "mcp") {
     ["--workers", "--sandbox"],
   );
   if (flags.has("--help") || flags.has("-h")) {
-    process.stdout.write(`${HELP}\n`);
-    process.exit(0);
+    await exitWith({ code: 0, stdout: `${HELP}\n`, stderr: "" });
   }
   const { stat } = await import("node:fs/promises");
   const { resolve } = await import("node:path");
@@ -250,8 +243,7 @@ if (command === "mcp") {
     process.exit(1);
   }
   if (!process.stdout.isTTY) {
-    process.stdout.write(`${HELP}\n`);
-    process.exit(0);
+    await exitWith({ code: 0, stdout: `${HELP}\n`, stderr: "" });
   }
 
   const { findProjectDir } = await import(

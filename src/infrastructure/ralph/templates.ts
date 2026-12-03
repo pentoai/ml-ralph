@@ -835,15 +835,16 @@ Always log changes with rationale!
 
 ## When Results Plateau
 
-A plateau is a finding about your current approach, not about the problem, and never a reason to stop. The run ends only at the iteration limit, a budget cap or a runner decision, and an iteration that runs no experiment spends budget and learns nothing. So every iteration runs at least one \`${EVAL_COMMAND}\`, \`ml-ralph tune\` or training job; if something blocks that, say what in your summary.
+A plateau is a finding about your current approach, not about the problem, and never a reason to stop. An iteration that runs no experiment spends budget and learns nothing, and a few of them in a row end the run with nothing gained. So every iteration runs at least one \`${EVAL_COMMAND}\`, \`ml-ralph tune\` or training job; if something blocks that, say what in your summary.
 
 When your candidates land within the seed noise of each other:
 
 1. **"This is the ceiling" is a hypothesis, not a conclusion.** Log it with a kill criterion and research how others did better on the same kind of problem before you believe it.
 2. **Compare seed by seed.** Two evals on the same contract use the same splits per seed, so \`scores\` in \`.ml-ralph/evals/<eval_id>/metrics.json\` pair up. A gain that holds on every seed points the right way even when it is smaller than the std. Promotion still needs the gain to clear the noise, so build on such a direction (bag it, combine it, push it further) until it does.
 3. **Cut variance before calling two models equal:** average several seeds or bags of the same model.
-4. **Change something structural, not a hyperparameter:** a new feature family (interactions, counts and frequencies, target encodings fitted inside the training fold, binned numeric artefacts), a different model family, blending or stacking out-of-fold predictions, or error analysis on the rows the incumbent ranks worst.
-5. **Retreat on purpose:** after three ideas in a row that change nothing, log \`strategic_retreat\`, go back to UNDERSTAND, and plan three genuinely different ideas in the kanban.
+4. **Judge a new model by what it adds to a blend or stack of what you have, not by its own score.** A weaker model with a different inductive bias often helps more than a stronger copy of the incumbent.
+5. **Change something structural, not a hyperparameter:** a new feature family (interactions, counts and frequencies, target encodings fitted inside the training fold, binned numeric artefacts), a different model family, blending or stacking out-of-fold predictions, or error analysis on the rows the incumbent ranks worst.
+6. **Retreat on purpose:** after three ideas in a row that change nothing, log \`strategic_retreat\`, go back to UNDERSTAND, and plan three genuinely different ideas in the kanban.
 
 ---
 

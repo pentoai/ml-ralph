@@ -56,6 +56,9 @@ export interface ProjectConfig {
   // Single-change ablations run after a completed run (default: 5, 0 disables)
   max_ablations?: number;
 
+  // End the run after this many iterations in a row without an `ml-ralph eval` (default: 3, 0 disables)
+  max_idle_iterations?: number;
+
   // "docker": each iteration's claude runs in a container that mounts only the project (default: host)
   sandbox?: "docker" | "none";
 
