@@ -3,6 +3,7 @@
  */
 
 import type { BoardRun, Lane } from "./board-data.ts";
+import { idleLabel, type TimeAxis } from "./board-time.ts";
 
 export const esc = (value: unknown): string =>
   String(value)
@@ -33,22 +34,70 @@ interface XScale {
   ticks: string;
 }
 
-function xScale(run: BoardRun, top: number, bottom: number): XScale {
-  const span = run.t1 - run.t0;
-  const x = (t: number) =>
-    LEFT + ((t - run.t0) / span) * (WIDTH - LEFT - RIGHT);
+/** Hour ticks at a step that suits the active time, kept apart so their labels never overlap */
+function hourTicks(
+  run: BoardRun,
+  axis: TimeAxis,
+  x: (t: number) => number,
+): Array<{ px: number; label: string }> {
+  const active = axis.spans.reduce((sum, s) => sum + (s.end - s.start), 0);
   const step =
-    TICK_HOURS.find((h) => span / (h * HOUR) <= 8) ??
+    TICK_HOURS.find((h) => active / (h * HOUR) <= 8) ??
     (TICK_HOURS.at(-1) as number);
-  const parts: string[] = [];
-  for (let h = 0; h * HOUR <= span; h += step) {
-    const px = x(run.t0 + h * HOUR);
-    parts.push(
-      `<line class="grid" x1="${px}" x2="${px}" y1="${top}" y2="${bottom}"/>`,
-      `<text class="tick" x="${px}" y="${bottom + 16}" text-anchor="middle">+${h}h</text>`,
-    );
-  }
-  return { x, ticks: parts.join("") };
+  const ticks: Array<{ px: number; label: string }> = [];
+  const add = (px: number, label: string) => {
+    const last = ticks.at(-1);
+    if (!last || px - last.px >= 36) ticks.push({ px, label });
+  };
+  axis.spans.forEach((span, i) => {
+    // After a break, the span's own start time says where the axis picks up again
+    if (i > 0) add(x(span.start), elapsed(span.start, run.t0));
+    const first = Math.ceil((span.start - run.t0) / (step * HOUR));
+    for (let k = first; run.t0 + k * step * HOUR <= span.end; k++) {
+      add(x(run.t0 + k * step * HOUR), `+${k * step}h`);
+    }
+  });
+  return ticks;
+}
+
+/** A collapsed gap: a shaded band with the idle time written along it */
+function breaks(
+  axis: TimeAxis,
+  x: (t: number) => number,
+  top: number,
+  bottom: number,
+  labelled: boolean,
+  t0: number,
+): string {
+  return axis.gaps
+    .map((g) => {
+      const x0 = x(g.start);
+      const x1 = x(g.end);
+      const cx = (x0 + x1) / 2;
+      const cy = (top + bottom) / 2;
+      const label = labelled
+        ? `<text class="gap-label" x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="middle" transform="rotate(-90 ${cx} ${cy})">${esc(idleLabel(g))}</text>`
+        : "";
+      return `<g class="gap"><rect x="${x0}" y="${top}" width="${Math.max(1, x1 - x0)}" height="${bottom - top}"><title>${esc(`${idleLabel(g)}: nothing happened from ${elapsed(g.start, t0)} to ${elapsed(g.end, t0)}`)}</title></rect><line x1="${x0}" x2="${x0}" y1="${top}" y2="${bottom}"/><line x1="${x1}" x2="${x1}" y1="${top}" y2="${bottom}"/>${label}</g>`;
+    })
+    .join("");
+}
+
+function xScale(
+  run: BoardRun,
+  axis: TimeAxis,
+  top: number,
+  bottom: number,
+  labelGaps: boolean,
+): XScale {
+  const x = (t: number) => LEFT + axis.pos(t) * (WIDTH - LEFT - RIGHT);
+  const grid = hourTicks(run, axis, x)
+    .map(
+      ({ px, label }) =>
+        `<line class="grid" x1="${px}" x2="${px}" y1="${top}" y2="${bottom}"/><text class="tick" x="${px}" y="${bottom + 16}" text-anchor="middle">${label}</text>`,
+    )
+    .join("");
+  return { x, ticks: grid + breaks(axis, x, top, bottom, labelGaps, run.t0) };
 }
 
 function yDomain(values: number[]): [number, number] {
@@ -80,7 +129,7 @@ function stepPath(
   return `<path class="incumbent" d="${d}H${x(end)}"/>`;
 }
 
-export function scoreChart(run: BoardRun): string {
+export function scoreChart(run: BoardRun, axis: TimeAxis): string {
   const results = run.snapshot.results;
   const height = 300;
   const top = 12;
@@ -100,7 +149,7 @@ export function scoreChart(run: BoardRun): string {
   }
   const [lo, hi] = yDomain(values);
   const y = (v: number) => bottom - ((v - lo) / (hi - lo)) * (bottom - top);
-  const { x, ticks } = xScale(run, top, bottom);
+  const { x, ticks } = xScale(run, axis, top, bottom, true);
   const yTicks = Array.from({ length: 5 }, (_, i) => lo + ((hi - lo) * i) / 4)
     .map(
       (v) =>
@@ -173,12 +222,12 @@ function gpuRow(
   return `<text class="lane-label" x="${LEFT - 6}" y="${y + LANE_HEIGHT / 2 + 4}" text-anchor="end">GPU jobs</text>${bars}`;
 }
 
-export function laneChart(run: BoardRun): string {
+export function laneChart(run: BoardRun, axis: TimeAxis): string {
   const rows = run.lanes.length + (run.gpu_jobs.length > 0 ? 1 : 0);
   const top = 8;
   const bottom = top + rows * LANE_HEIGHT;
   const height = bottom + 28;
-  const { x, ticks } = xScale(run, top, bottom);
+  const { x, ticks } = xScale(run, axis, top, bottom, false);
   const lanes = run.lanes.map((lane, i) => laneRow(lane, i, x, top)).join("");
   const gpu =
     run.gpu_jobs.length > 0 ? gpuRow(run, run.lanes.length, x, top) : "";

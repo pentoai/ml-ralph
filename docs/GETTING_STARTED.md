@@ -84,7 +84,7 @@ ml-ralph submit --competition playground-series-s6e11 \
 ml-ralph submit --refresh               # fetch scores Kaggle had not computed yet
 ```
 
-`board` writes one static page with a tab per run: the incumbent over time with every runner eval (one dot per eval, coloured by worker) and the Kaggle public scores, every tested idea with its runner score, commit and decisions, the submissions, and one lane per worker showing its phases, evals, GPU jobs and where the workers' conclusions merged. `submit` builds the incumbent's submission at its commit in a temporary worktree and keeps the leaderboard scores in the user-level run store, where the research agent cannot read them. `--competition` and `--build` are remembered after the first successful submit.
+`board` writes one static page with a tab per run: the incumbent over time with every runner eval (one dot per eval, coloured by worker) and the Kaggle public scores, every tested idea with its runner score, commit and decisions, the submissions, and one lane per worker showing its phases, evals, GPU jobs and where the workers' conclusions merged. Stretches of an hour or more with nothing in them (a run stopped and started again the next day) are collapsed into a narrow labelled break, so the work keeps the width; a toggle above the charts switches back to real time. `submit` builds the incumbent's submission at its commit in a temporary worktree and keeps the leaderboard scores in the user-level run store, where the research agent cannot read them. `--competition` and `--build` are remembered after the first successful submit.
 
 If a locked eval file changes mid-run, the run pauses. `ml-ralph status` says what changed; answer with `ml-ralph contract relock` or `ml-ralph contract stop`.
 
