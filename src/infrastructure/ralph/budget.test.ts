@@ -21,12 +21,17 @@ import { runEvalCommand } from "./eval-command.ts";
 import { lockEvalContract } from "./eval-lock.ts";
 import { RalphRunner, type RunCompleteReason } from "./runner.ts";
 
-/** Prints a result event with the cost in ./cost.txt (none when the file is absent), after ./sleep.txt seconds; saves the prompt */
+/**
+ * Prints a result event with the cost in ./cost.txt (none when the file is absent), after ./sleep.txt seconds; saves the prompt.
+ * With ./early.txt it first prints an earlier turn's result, with that running cost, as a session that
+ * goes on after a background task does.
+ */
 const STUB_CLAUDE = `#!/bin/sh
 printf '%s' "$4" > prompt-$ML_RALPH_ITERATION.txt
 echo "$ML_RALPH_ITERATION" >> iterations.txt
 echo "$ML_RALPH_MAX_EXPERIMENTS" > maxexp-$ML_RALPH_ITERATION.txt
 [ -f sleep.txt ] && sleep "$(cat sleep.txt)"
+[ -f early.txt ] && echo "{\\"type\\":\\"result\\",\\"result\\":\\"first <candidate_complete eval_id=\\\\\\"e1\\\\\\">\\",\\"total_cost_usd\\":$(cat early.txt)}"
 if [ -f cost.txt ]; then
   echo "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"result\\":\\"done <iteration_complete>\\",\\"total_cost_usd\\":$(cat cost.txt)}"
 elif [ -f nocost.txt ]; then
@@ -264,6 +269,24 @@ describe("runner budget", () => {
     expect(second).toContain("USD remaining: $9.00");
     expect(second).toContain("Minutes remaining:");
     expect(second).toContain("at most 2");
+  });
+
+  test("a session with several result events counts its running cost once and keeps every turn's text", async () => {
+    await Bun.write(join(dir, "early.txt"), "0.1");
+    await Bun.write(join(dir, "cost.txt"), "0.25");
+    const texts: string[] = [];
+    const runner = new RalphRunner({
+      projectPath: dir,
+      maxIterations: 1,
+      onIterationEnd: (_i, text) => texts.push(text),
+    });
+    await runner.start();
+    expect((await ofType("budget_status")).map((s) => s.usd_spent)).toEqual([
+      0.25,
+    ]);
+    expect(texts).toEqual([
+      'first <candidate_complete eval_id="e1">\n\ndone <iteration_complete>',
+    ]);
   });
 
   test("a missing result event or cost adds 0 and logs budget_warning", async () => {
