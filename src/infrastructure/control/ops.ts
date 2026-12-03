@@ -236,17 +236,16 @@ export async function sendHint(
   projectPath: string,
   text: string,
   env: Env = process.env,
-): Promise<OpResult> {
+): Promise<OpResult<{ delivery: "next_iteration" | "next_run" }>> {
   if (insideRunSession(env)) return INSIDE_RUN;
   if (!text.trim()) return { ok: false, error: "the hint is empty" };
-  if (!isRunLive(await readRunState(projectPath, env))) {
-    return {
-      ok: false,
-      error: "no run is active; a hint goes into the next iteration's prompt",
-    };
-  }
+  // Without a live run the hint waits for the next start: its first iteration reads it
+  const live = isRunLive(await readRunState(projectPath, env));
   await enqueueControl(projectPath, { cmd: "hint", text: text.trim() }, env);
-  return { ok: true };
+  return {
+    ok: true,
+    delivery: live ? "next_iteration" : "next_run",
+  };
 }
 
 /** Answer a pause caused by a changed eval file */

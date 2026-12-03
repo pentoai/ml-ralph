@@ -98,8 +98,10 @@ Run \`status\` at any time: its \`setup.checks\` list says what is missing and
   are verified; anything the research agent says about its own scores is not.
 - **events** — the last events of the structured log (hypotheses, experiments,
   learnings, decisions). **output** — the agent's raw output tail.
-- **hint** — one piece of guidance for the next iteration's prompt. Use it
-  sparingly: the agent is meant to work autonomously.
+- **hint** — one piece of guidance for the next iteration's prompt; with two
+  workers, each gets it. Sent while no run is active, it waits for the first
+  iteration of the next run. Use it sparingly: the agent is meant to work
+  autonomously.
 - **jobs** / **stop_job** / **tail_job** — the training jobs the agent started.
 - **stop** — ends the run after the current step and writes the report.
 
@@ -118,8 +120,9 @@ minutes is plenty.
   continue.
 - \`end_reason = "idle"\`: the agents ran no eval for
   \`max_idle_iterations\` iterations in a row (config.json, default 3, 0
-  disables). They believe the results have plateaued. Start again with a
-  hint that gives them something new to try.
+  disables). They believe the results have plateaued. Send a hint that
+  gives them something new to try, then start again: the first iteration
+  reads it.
 - \`end_reason = "holdout_access"\`: a tool call named the holdout. Treat the
   run's results as suspect and tell the user.
 - A \`completion_blocked\` entry in \`results.completion\` with
@@ -179,7 +182,7 @@ ml-ralph approve                 mark the PRD approved
 ml-ralph holdout set <path>      point the project at its sealed holdout   [set_holdout]
 ml-ralph start [--max-iterations N] [--workers 1|2] [--sandbox docker]
 ml-ralph stop                    stop the run and write the report
-ml-ralph hint "<text>"           guidance for the next iteration
+ml-ralph hint "<text>"           guidance for the next iteration (or the next run)
 ml-ralph results [--json]        verified scores and promotions
 ml-ralph events [-n N] [--type T] [--json]
 ml-ralph logs [-n N] [--follow]  the agent's output                        [output]

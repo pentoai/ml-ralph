@@ -22,7 +22,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { runGit } from "./git.ts";
+import { BEST_TAG, runGit } from "./git.ts";
 import { WORKER_MARKER } from "./log-command.ts";
 
 const MAX_WORKERS = 2;
@@ -96,6 +96,8 @@ export interface Worktree {
   /** The worktree directory: the cwd of the worker's claude process */
   dir: string;
   branch: string;
+  /** How the branch started, when that is worth telling the operator (the incumbent could not be merged) */
+  note?: string;
   /** Added to the worker's environment so its git calls ignore the links (and nothing else) */
   env: Record<string, string>;
 }
@@ -127,6 +129,38 @@ export async function checkWorktreeSupport(
  * state into it. Untracked top-level entries of the project (data, virtualenvs)
  * are linked too, so the worker's code finds its inputs.
  */
+/**
+ * A new worker branch starts at HEAD. Workers commit to their own branches,
+ * so the incumbent of an earlier run is usually not in HEAD: merge it, or a
+ * new run would start without the code it is meant to improve on.
+ */
+async function mergeIncumbent(dir: string): Promise<string | null> {
+  const best = `refs/tags/${BEST_TAG}`;
+  if ((await runGit(dir, ["rev-parse", "--verify", "--quiet", best])).code)
+    return null;
+  if (
+    (await runGit(dir, ["merge-base", "--is-ancestor", best, "HEAD"])).code ===
+    0
+  )
+    return null;
+  // A merge commit needs an identity; the project's own is used when it has one
+  const named = (await runGit(dir, ["config", "user.email"])).code === 0;
+  const identity = named
+    ? []
+    : ["-c", "user.name=ml-ralph", "-c", "user.email=ml-ralph@localhost"];
+  const merged = await runGit(dir, [
+    ...identity,
+    "merge",
+    "--no-edit",
+    "-m",
+    `Start from the incumbent (${BEST_TAG})`,
+    best,
+  ]);
+  if (merged.code === 0) return null;
+  await runGit(dir, ["merge", "--abort"]);
+  return `could not merge the incumbent (${BEST_TAG}) into the new branch, so it starts at HEAD without it: ${merged.out.trim().split("\n").pop() ?? ""}`;
+}
+
 export async function createWorktree(
   projectPath: string,
   worker: number,
@@ -138,19 +172,28 @@ export async function createWorktree(
   const branch = `ralph/${options.runId.slice(0, 8)}-worker-${worker}`;
   await removeWorktreeDir(projectPath, dir);
   await mkdir(join(projectPath, WORKTREES_DIR), { recursive: true });
-  const added = await runGit(projectPath, [
-    "worktree",
-    "add",
-    "-b",
-    branch,
-    dir,
-    "HEAD",
-  ]);
+  // A continued run (same run id) picks its worker's branch up again
+  const exists =
+    (
+      await runGit(projectPath, [
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        `refs/heads/${branch}`,
+      ])
+    ).code === 0;
+  const added = await runGit(
+    projectPath,
+    exists
+      ? ["worktree", "add", dir, branch]
+      : ["worktree", "add", "-b", branch, dir, "HEAD"],
+  );
   if (added.code !== 0) {
     throw new Error(
       `git worktree add failed for worker ${worker}: ${added.err.trim().slice(-300)}`,
     );
   }
+  const note = exists ? null : await mergeIncumbent(dir);
   const linked: string[] = [".ml-ralph"];
   try {
     await linkState(projectPath, dir, worker, options.conclusions, linked);
@@ -167,6 +210,7 @@ export async function createWorktree(
     worker,
     dir,
     branch,
+    ...(note ? { note } : {}),
     env: {
       GIT_CONFIG_COUNT: "1",
       GIT_CONFIG_KEY_0: "core.excludesFile",

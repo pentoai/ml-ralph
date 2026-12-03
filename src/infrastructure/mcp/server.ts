@@ -169,7 +169,7 @@ export const TOOLS: ToolDef[] = [
     name: "hint",
     title: "Send hint",
     description:
-      "Queue one piece of guidance for the research agent's next iteration. Use sparingly.",
+      "Queue one piece of guidance for the research agent: every worker gets it in its next iteration, or in the first iteration of the next run when none is active. Use sparingly.",
     input: { text: z.string().min(1) },
     run: async (project, args) => unwrap(await sendHint(project, args.text)),
   }),

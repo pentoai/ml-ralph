@@ -297,9 +297,12 @@ export async function runControlCommand(
     case "hint": {
       const text = rest.join(" ");
       if (!text.trim()) return fail(HELP.hint as string);
-      return fromOp(
-        await sendHint(project, text),
-        "Hint queued for the next iteration.",
+      const sent = await sendHint(project, text);
+      if (!sent.ok) return fail(sent.error);
+      return ok(
+        sent.delivery === "next_run"
+          ? "No run is active: the hint goes into the first iteration of the next run, for every worker."
+          : "Hint queued: every worker gets it in its next iteration.",
       );
     }
 

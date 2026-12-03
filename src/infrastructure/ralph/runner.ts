@@ -45,10 +45,11 @@ import {
   relockEvalContract,
 } from "./eval-lock.ts";
 import { readGpuHours } from "./gpu-hours.ts";
+import { formatHints, HintQueue } from "./hints.ts";
 import { type HoldoutResult, scoreHoldout } from "./holdout.ts";
 import { readHoldoutPath } from "./holdout-config.ts";
 import { type HoldoutNeedles, loadHoldoutNeedles } from "./holdout-guard.ts";
-import { formatHints, IdleStop, readMaxIdleIterations } from "./idle.ts";
+import { IdleStop, readMaxIdleIterations } from "./idle.ts";
 import {
   parseStreamEvent,
   parseStreamLine,
@@ -249,7 +250,7 @@ export class RalphRunner {
   private mergedConclusions: string | null = null;
   private sandbox: SandboxMode | "none" | undefined;
   private currentIteration = 0;
-  private pendingHints: string[] = [];
+  private hints = new HintQueue();
   /** Jobs the user stopped; kept across start() so a stop while idle still reaches the next prompt */
   private pendingJobNotes: string[] = [];
   /** eval_ids the completion gate has asked scoreHoldout about in this run */
@@ -567,6 +568,13 @@ export class RalphRunner {
         conclusions: earlier.get(n) ?? "",
       });
       this.worktrees.push(worktree);
+      if (worktree.note) {
+        this.config.onOutput?.({
+          type: "error",
+          content: `Worker ${n}: ${worktree.note}`,
+          isError: true,
+        });
+      }
       const worker = newWorker(n, worktree.dir, true, worktree.env);
       worker.feedback.push(...carried);
       this.workers.push(worker);
@@ -1178,7 +1186,7 @@ export class RalphRunner {
       )) +
       budgetPrompt(this.budgetNow()) +
       this.consumeFeedback(w) +
-      (this.consumeHints() ?? "")
+      (this.consumeHints(w) ?? "")
     );
   }
 
@@ -1336,25 +1344,23 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
     this.config.maxIterations = maxIterations;
   }
 
-  /**
-   * Add a hint to the pending hints queue
-   * All pending hints will be consumed at the start of the next iteration
-   */
+  /** Queue a hint: every worker gets it in its next prompt */
   addHint(hint: string): void {
-    this.pendingHints.push(hint);
+    this.hints.add(hint);
   }
 
-  /**
-   * Get the number of pending hints
-   */
+  /** Hints some live worker has yet to get */
   getPendingHintsCount(): number {
-    return this.pendingHints.length;
+    return this.hints.pending(this.aliveIds());
   }
 
-  /** Consume and clear all pending hints, formatted for the prompt */
-  private consumeHints(): string | null {
-    const hints = this.pendingHints;
-    this.pendingHints = [];
+  private aliveIds(): number[] {
+    return this.workers.filter((w) => w.alive).map((w) => w.id);
+  }
+
+  /** This worker's hints it has not had yet, formatted for its prompt */
+  private consumeHints(w: WorkerCtx | undefined): string | null {
+    const hints = w ? this.hints.take(w.id, this.aliveIds()) : [];
     if (hints.length > 0) this.idle.hint();
     return formatHints(hints);
   }

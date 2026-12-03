@@ -73,6 +73,10 @@ export async function runDaemon(options: DaemonOptions): Promise<RunState> {
   };
   let outputs: Promise<void> = Promise.resolve();
 
+  // Hints sent while no run was active go into the first iteration; anything else queued is stale
+  const early = (await drainControl(projectPath, env)).flatMap((c) =>
+    c.cmd === "hint" ? [c.text] : [],
+  );
   await resetRunFiles(projectPath, env);
   await save();
 
@@ -190,7 +194,8 @@ export async function runDaemon(options: DaemonOptions): Promise<RunState> {
 
   let thrown: string | null = null;
   try {
-    await save({ status: "running" });
+    for (const text of early) runner.addHint(text);
+    await save({ status: "running", pending_hints: early.length });
     await runner.start();
   } catch (error) {
     thrown = oneLine(error instanceof Error ? error.message : String(error));

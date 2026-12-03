@@ -9,8 +9,8 @@ import { realpath, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { readConfigCount } from "./config-count.ts";
 import { readLockedEval, scoreCandidate } from "./eval-command.ts";
-import { runGit } from "./git.ts";
-import { BASELINE_PATH, BEST_TAG, readIncumbent } from "./promotion.ts";
+import { BEST_TAG, runGit } from "./git.ts";
+import { BASELINE_PATH, readIncumbent } from "./promotion.ts";
 import {
   type CommandWrapper,
   commandWrapper,

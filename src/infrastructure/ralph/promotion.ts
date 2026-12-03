@@ -13,7 +13,7 @@ import {
   type EvalMetricsOk,
   readEvalMetrics,
 } from "./eval-metrics.ts";
-import { runGit, trackedChanges } from "./git.ts";
+import { BEST_TAG, runGit, trackedChanges } from "./git.ts";
 import {
   appendValidatedEvent,
   type InvalidRunnerEvent,
@@ -186,9 +186,6 @@ export const defaultGitHead: PromotionDeps["gitHead"] = async (
   }
   return { ok: true, ref: head.out.trim() };
 };
-
-/** Tag that always points at the commit of the current incumbent */
-export const BEST_TAG = "ralph/best";
 
 const defaultTagBest: PromotionDeps["tagBest"] = async (projectPath, sha) => {
   const tag = await runGit(projectPath, ["tag", "-f", BEST_TAG, sha]);
