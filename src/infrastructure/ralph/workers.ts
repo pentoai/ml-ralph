@@ -130,11 +130,13 @@ export async function checkWorktreeSupport(
  * are linked too, so the worker's code finds its inputs.
  */
 /**
- * A new worker branch starts at HEAD. Workers commit to their own branches,
- * so the incumbent of an earlier run is usually not in HEAD: merge it, or a
- * new run would start without the code it is meant to improve on.
+ * A new run starts at HEAD. Workers commit to their own branches, so the
+ * incumbent of an earlier run is usually not in HEAD: merge it into the new
+ * worker branch (or, in a one-worker run, into the project's checkout), or the
+ * run would start without the code it is meant to improve on. Returns why it
+ * could not, or null.
  */
-async function mergeIncumbent(dir: string): Promise<string | null> {
+export async function mergeIncumbent(dir: string): Promise<string | null> {
   const best = `refs/tags/${BEST_TAG}`;
   if ((await runGit(dir, ["rev-parse", "--verify", "--quiet", best])).code)
     return null;
@@ -158,7 +160,7 @@ async function mergeIncumbent(dir: string): Promise<string | null> {
   ]);
   if (merged.code === 0) return null;
   await runGit(dir, ["merge", "--abort"]);
-  return `could not merge the incumbent (${BEST_TAG}) into the new branch, so it starts at HEAD without it: ${merged.out.trim().split("\n").pop() ?? ""}`;
+  return `could not merge the incumbent (${BEST_TAG}) , so the run starts at HEAD without it: ${merged.out.trim().split("\n").pop() ?? ""}`;
 }
 
 export async function createWorktree(

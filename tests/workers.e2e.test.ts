@@ -62,6 +62,12 @@ if [ "$STUB_CRASH_ALL" = "1" ] || { [ -n "$STUB_CRASH_WORKER" ] && [ "$W" = "$ST
   echo "boom" >&2
   exit 3
 fi
+if [ -n "$STUB_LIMIT" ] && [ ! -e "$STUB_LOG.limited-$W" ]; then
+  [ "$STUB_LIMIT" = "always" ] || touch "$STUB_LOG.limited-$W"
+  echo "limited $W $ML_RALPH_ITERATION" >> "$STUB_LOG"
+  echo "{\\"type\\":\\"result\\",\\"is_error\\":true,\\"result\\":\\"You've hit your 5-hour limit · resets 6:50am (UTC)\\"}"
+  exit 1
+fi
 if [ -n "$STUB_SLEEP_WORKER" ] && [ "$W" = "$STUB_SLEEP_WORKER" ]; then sleep 1; fi
 RESULT="<iteration_complete>"
 if [ -n "$STUB_SCORES" ]; then
@@ -100,6 +106,7 @@ const ENV_KEYS = [
   "STUB_CRASH_WORKER",
   "STUB_SLEEP_WORKER",
   "STUB_CONCLUSION",
+  "STUB_LIMIT",
 ];
 
 const git = async (cwd: string, ...args: string[]) => {
@@ -192,7 +199,12 @@ const promotionDeps = (): Partial<PromotionDeps> => ({
   },
 });
 
-async function runWorkers(maxIterations: number, workers: number | null = 2) {
+async function runWorkers(
+  maxIterations: number,
+  workers: number | null = 2,
+  extra: Partial<ConstructorParameters<typeof RalphRunner>[0]> = {},
+  during?: (runner: RalphRunner) => void,
+) {
   const completions: RunCompleteReason[] = [];
   const errors: string[] = [];
   const output: StreamEvent[] = [];
@@ -207,7 +219,9 @@ async function runWorkers(maxIterations: number, workers: number | null = 2) {
     onComplete: (r) => completions.push(r),
     onError: (e) => errors.push(e.message),
     onOutput: (e) => output.push(e),
+    ...extra,
   });
+  during?.(runner);
   await runner.start().catch(() => {
     // the test checks the outcome below, not how start() settles
   });
@@ -376,6 +390,51 @@ describe("--workers 2", () => {
     expect(await worktreeCount()).toBe(1);
   });
 
+  test("a usage limit is waited out, not a crash: the iteration runs again after the reset", async () => {
+    process.env.STUB_LIMIT = "once";
+    const resets: string[] = [];
+    const { completions, errors, output } = await runWorkers(2, 2, {
+      usageLimitPollMs: 5,
+      usageLimitResetAt: (message) => {
+        resets.push(message);
+        return Date.now() + 30;
+      },
+    });
+    expect(errors).toEqual([]);
+    expect(completions).toEqual(["max_iterations"]);
+    expect(await logEvents("worker_crashed")).toEqual([]);
+    expect(resets).toHaveLength(2);
+    expect(resets[0]).toContain("resets 6:50am (UTC)");
+    const lines = await stubLines();
+    // Each worker was limited once in iteration 1, ran it again, then ran iteration 2
+    expect(lines.filter((l) => l[0] === "limited")).toHaveLength(2);
+    for (const w of ["1", "2"]) {
+      expect(
+        lines.filter((l) => l[0] === "start" && l[1] === w).map((l) => l[2]),
+      ).toEqual([`1-w${w}`, `1-w${w}`, `2-w${w}`]);
+    }
+    expect(
+      output.some((e) => String(e.content).includes("waiting until")),
+    ).toBe(true);
+  });
+
+  test("a stop while waiting out a usage limit ends the run without a crash", async () => {
+    process.env.STUB_LIMIT = "always";
+    const { completions, errors } = await runWorkers(
+      3,
+      1,
+      { usageLimitPollMs: 5, usageLimitResetAt: () => Date.now() + 60_000 },
+      (runner) => {
+        setTimeout(() => void runner.stop(), 300);
+      },
+    );
+    expect(completions).toEqual([]);
+    expect(errors).toHaveLength(1);
+    expect(await logEvents("worker_crashed")).toEqual([]);
+    const limited = (await stubLines()).filter((l) => l[0] === "limited");
+    expect(limited).toHaveLength(1);
+  });
+
   test("conclusions are merged by concatenation with worker tags, and both workers read the merge", async () => {
     process.env.STUB_CONCLUSION = "1";
     await runWorkers(2);
@@ -415,6 +474,21 @@ describe("--workers 2", () => {
       ),
     ).toBe(false);
     for (const event of await logEvents()) expect(event.worker).toBeUndefined();
+  });
+
+  test("a one-worker run starts from the incumbent of an earlier run's worker branch", async () => {
+    // An earlier two-worker run promoted a candidate on its worker branch; master never got it
+    await git(dir, "checkout", "-q", "-b", "ralph/old-worker-1");
+    await writeFile(join(dir, "best.py"), "incumbent\n");
+    await git(dir, "add", "best.py");
+    await git(dir, "commit", "-q", "-m", "incumbent");
+    await git(dir, "tag", "ralph/best");
+    await git(dir, "checkout", "-q", "-");
+    const { completions, output } = await runWorkers(1, null);
+    expect(completions).toEqual(["max_iterations"]);
+    expect(await readFile(join(dir, "best.py"), "utf8")).toBe("incumbent\n");
+    await git(dir, "merge-base", "--is-ancestor", "ralph/best", "HEAD");
+    expect(output.filter((e) => e.isError)).toEqual([]);
   });
 
   test("a start cleans worktrees a crashed run left behind", async () => {
