@@ -13,6 +13,7 @@ export type ReportEndReason =
   | "run_complete"
   | "budget_exhausted"
   | "max_iterations"
+  | "idle"
   | "user_quit"
   | "error"
   | "contract_changed"

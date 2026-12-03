@@ -27,6 +27,7 @@ type Env = Record<string, string | undefined>;
 export type RunEndReason =
   | "completed"
   | "max_iterations"
+  | "idle"
   | "contract_changed"
   | "holdout_access"
   | "budget_exhausted"

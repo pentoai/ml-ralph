@@ -345,6 +345,7 @@ const END_NOTES: Record<NonNullable<RunState["end_reason"]>, string> = {
     "the run completed: the verifier approved and the sealed holdout met the success criteria; read the report",
   max_iterations:
     "the iteration limit was reached and the run is not complete; read the results, then start again to continue",
+  idle: "the agents ran no eval for max_idle_iterations iterations in a row, so the run ended; send a hint with something new to try and start again",
   budget_exhausted:
     "a budget cap was reached and the run is not complete; raise the cap in .ml-ralph/config.json to continue",
   contract_changed:

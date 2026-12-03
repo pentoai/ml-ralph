@@ -380,6 +380,7 @@ interface ProjectConfig {
 
   // Ablations after a completed run (default 5, 0 disables)
   max_ablations?: number;
+  max_idle_iterations?: number;
 
   // Tooling
   runtime: {
@@ -390,6 +391,8 @@ interface ProjectConfig {
 ```
 
 `max_ablations`: after a completed run the runner reverts each commit between the baseline and `ralph/best` one at a time and scores it (see the `ablation` event). A non-negative integer, default 5; `0` disables the phase. Only the first N ablations in commit order run and the rest are `skipped: cap`. Anything else stops the run at start with an error naming the key.
+
+`max_idle_iterations`: the runner ends the run (end reason `idle`) after this many iterations in a row in which no worker ran `ml-ralph eval` or `ml-ralph tune` and no training job was running. An iteration whose prompt carried a hint does not count, and the last iteration ends the run as `max_iterations` anyway. A non-negative integer, default 3; `0` disables it. Anything else stops the run at start with an error naming the key.
 
 `critique_threshold_minutes`: when set, `ml-ralph job start` requires `--est-minutes <n>` and `--hypothesis-id <id>` (the id of a `hypothesis` event in `log.jsonl`). A job whose estimate is **above** the threshold is first critiqued by a read-only `claude -p` session (120 s limit) that reads the hypothesis, `conclusions.md` and `kanban.json`, and the runner logs a `critique_verdict` event. `reject` makes `job start` exit non-zero, print the one-line reason to stderr and start no job; `approve` and `error` (crash, timeout, unusable reply) let the job start. At or below the threshold, or with the key unset, no critique runs. The critique's `total_cost_usd` is added to the run's spend and counts against `max_usd`. A value that is not a positive number stops the run at start (and `job start`) with an error naming the key.
 

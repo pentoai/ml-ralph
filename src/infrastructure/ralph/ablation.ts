@@ -7,6 +7,7 @@
 
 import { realpath, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { readConfigCount } from "./config-count.ts";
 import { readLockedEval, scoreCandidate } from "./eval-command.ts";
 import { runGit } from "./git.ts";
 import { BASELINE_PATH, BEST_TAG, readIncumbent } from "./promotion.ts";
@@ -63,25 +64,12 @@ export type MaxAblationsResult =
 export async function readMaxAblations(
   projectPath: string,
 ): Promise<MaxAblationsResult> {
-  let value: unknown;
-  try {
-    const config = (await Bun.file(
-      join(projectPath, ".ml-ralph/config.json"),
-    ).json()) as Record<string, unknown> | null;
-    value = config?.max_ablations;
-  } catch {
-    return { ok: true, max: DEFAULT_MAX_ABLATIONS };
-  }
-  if (value === undefined || value === null) {
-    return { ok: true, max: DEFAULT_MAX_ABLATIONS };
-  }
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
-    return {
-      ok: false,
-      error: `config.json: max_ablations must be a non-negative integer (got ${JSON.stringify(value)})`,
-    };
-  }
-  return { ok: true, max: value };
+  const result = await readConfigCount(
+    projectPath,
+    "max_ablations",
+    DEFAULT_MAX_ABLATIONS,
+  );
+  return result.ok ? { ok: true, max: result.value } : result;
 }
 
 async function readBaseline(projectPath: string): Promise<string | null> {

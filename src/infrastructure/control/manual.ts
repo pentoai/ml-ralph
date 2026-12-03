@@ -116,6 +116,10 @@ minutes is plenty.
   in \`config.json\` and starting again continues it with the spend so far.
 - \`end_reason = "max_iterations"\`: not complete either; start again to
   continue.
+- \`end_reason = "idle"\`: the agents ran no eval for
+  \`max_idle_iterations\` iterations in a row (config.json, default 3, 0
+  disables). They believe the results have plateaued. Start again with a
+  hint that gives them something new to try.
 - \`end_reason = "holdout_access"\`: a tool call named the holdout. Treat the
   run's results as suspect and tell the user.
 - A \`completion_blocked\` entry in \`results.completion\` with

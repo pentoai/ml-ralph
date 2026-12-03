@@ -47,11 +47,17 @@ import {
 import { readGpuHours } from "./gpu-hours.ts";
 import { type HoldoutResult, scoreHoldout } from "./holdout.ts";
 import { readHoldoutPath } from "./holdout-config.ts";
+import { type HoldoutNeedles, loadHoldoutNeedles } from "./holdout-guard.ts";
+import { formatHints, IdleStop, readMaxIdleIterations } from "./idle.ts";
 import {
-  findHoldoutToolUse,
-  type HoldoutNeedles,
-  loadHoldoutNeedles,
-} from "./holdout-guard.ts";
+  parseStreamEvent,
+  parseStreamLine,
+  type StreamEvent,
+  type ToolCallRef,
+} from "./stream-parse.ts";
+
+export type { StreamEvent } from "./stream-parse.ts";
+
 import {
   pruneStaleJobs,
   readActiveJobs,
@@ -99,7 +105,8 @@ export type RunCompleteReason =
   | "max_iterations"
   | "contract_changed"
   | "holdout_access"
-  | "budget_exhausted";
+  | "budget_exhausted"
+  | "idle";
 
 /** How often the TUI hears about elapsed time while claude runs */
 const BUDGET_TICK_MS = 15_000;
@@ -164,22 +171,6 @@ function meetsSuccess(
   return contract.direction === "max"
     ? score >= contract.success_threshold
     : score <= contract.success_threshold;
-}
-
-export interface StreamEvent {
-  type: "text" | "tool_call" | "tool_result" | "error" | "iteration_marker";
-  content: string;
-  toolName?: string;
-  toolInput?: Record<string, unknown>;
-  isError?: boolean;
-  agentName?: string;
-  /** With --workers 2: the worker whose session produced the event */
-  worker?: number;
-  teamEvent?:
-    | "team_create"
-    | "teammate_spawn"
-    | "teammate_message"
-    | "task_update";
 }
 
 export type ContractDecision = "relock" | "stop";
@@ -281,6 +272,8 @@ export class RalphRunner {
   /** Why the loop returned early without its own report, when the cause is known */
   private endCause: ReportEndReason | null = null;
   private maxAblations = 0;
+  /** Ends the run after iterations in a row in which no worker ran an eval */
+  private idle = new IdleStop(0);
   private ablation: AblationOutcome | undefined;
   /** Pending from start() until the run has ended and its report is on disk */
   private settled: Promise<void> | null = null;
@@ -359,6 +352,13 @@ export class RalphRunner {
       return;
     }
     this.maxAblations = ablations.max;
+
+    const maxIdle = await readMaxIdleIterations(this.config.projectPath);
+    if (!maxIdle.ok) {
+      this.config.onError?.(new Error(maxIdle.error));
+      return;
+    }
+    this.idle = new IdleStop(maxIdle.value);
 
     const mode = await readSandboxMode(this.config.projectPath);
     if (!mode.ok) {
@@ -520,6 +520,8 @@ export class RalphRunner {
             return;
           }
         }
+
+        if (await this.endIfIdle(finished)) return;
       }
 
       if (this.running && this.currentIteration >= this.config.maxIterations) {
@@ -710,6 +712,24 @@ export class RalphRunner {
   }
 
   /** The run is over for a reason the TUI hears about: write the report first, then announce it */
+  /** End the run after max_idle_iterations iterations in a row without an eval */
+  private async endIfIdle(finished: WorkerIteration[]): Promise<boolean> {
+    const idle = await this.idle.check(
+      this.config.projectPath,
+      finished.map((f) => f.startedAt),
+      this.currentIteration,
+      this.config.maxIterations,
+    );
+    if (!idle || !this.running) return false;
+    this.config.onOutput?.({
+      type: "text",
+      content: `No eval in ${idle} iterations in a row: ending the run (max_idle_iterations)`,
+    });
+    await this.endRun("idle");
+    await clearRunId(this.config.projectPath);
+    return true;
+  }
+
   private async endRun(reason: RunCompleteReason): Promise<void> {
     await this.writeRunReport(reason === "completed" ? "run_complete" : reason);
     this.config.onComplete?.(reason);
@@ -1331,21 +1351,12 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
     return this.pendingHints.length;
   }
 
-  /**
-   * Consume and clear all pending hints, returning them formatted for the prompt
-   */
+  /** Consume and clear all pending hints, formatted for the prompt */
   private consumeHints(): string | null {
-    if (this.pendingHints.length === 0) return null;
-
-    const hints = this.pendingHints.slice();
+    const hints = this.pendingHints;
     this.pendingHints = [];
-
-    if (hints.length === 1) {
-      return `\n\nUser hint for this iteration:\n${hints[0]}`;
-    }
-
-    const formattedHints = hints.map((h, i) => `${i + 1}. ${h}`).join("\n");
-    return `\n\nUser hints for this iteration:\n${formattedHints}`;
+    if (hints.length > 0) this.idle.hint();
+    return formatHints(hints);
   }
 
   /**
@@ -1632,208 +1643,6 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
     }
     return parsed.result ?? fullResult;
   }
-}
-
-interface ToolCallRef {
-  name: string;
-  input: Record<string, unknown>;
-}
-
-/**
- * Convert one parsed stream-json object into StreamEvents.
- * Pure: takes the previous tool call (for pairing with tool_result) and
- * returns the events to emit plus the updated tool call.
- */
-function parseStreamEvent(
-  event: Record<string, unknown>,
-  lastToolCall: ToolCallRef | null,
-): { outputs: StreamEvent[]; lastToolCall: ToolCallRef | null } {
-  const outputs: StreamEvent[] = [];
-  const eventType = event.type as string;
-
-  if (eventType === "assistant") {
-    const message = event.message as Record<string, unknown> | undefined;
-    const content = (message?.content as Array<Record<string, unknown>>) || [];
-
-    for (const block of content) {
-      const blockType = block.type as string;
-
-      if (blockType === "text") {
-        const text = block.text as string;
-        if (text) {
-          outputs.push({ type: "text", content: text });
-        }
-      } else if (blockType === "tool_use") {
-        const toolName = block.name as string;
-        const toolInput = block.input as Record<string, unknown>;
-
-        // Track last tool call for pairing with tool_result
-        lastToolCall = { name: toolName, input: toolInput };
-
-        let description = "";
-        if (toolName === "Bash") {
-          description =
-            (toolInput.description as string) ||
-            (toolInput.command as string)?.slice(0, 50) ||
-            "";
-        } else if (
-          toolName === "Read" ||
-          toolName === "Write" ||
-          toolName === "Edit"
-        ) {
-          description = toolInput.file_path as string;
-        } else if (toolName === "Glob" || toolName === "Grep") {
-          description = toolInput.pattern as string;
-        }
-
-        // Detect team tools and enrich the event
-        let agentName: string | undefined;
-        let teamEvent: StreamEvent["teamEvent"];
-
-        if (toolName === "TeamCreate") {
-          teamEvent = "team_create";
-          agentName = "lead";
-          description = (toolInput.team_name as string) || "team";
-        } else if (toolName === "Task" && toolInput.team_name) {
-          teamEvent = "teammate_spawn";
-          agentName = (toolInput.name as string) || "teammate";
-          description = (toolInput.description as string) || "";
-        } else if (toolName === "SendMessage") {
-          teamEvent = "teammate_message";
-          agentName = (toolInput.recipient as string) || "teammate";
-          description =
-            (toolInput.summary as string) ||
-            (toolInput.content as string)?.slice(0, 50) ||
-            "";
-        } else if (toolName === "TaskUpdate") {
-          teamEvent = "task_update";
-          agentName = "lead";
-          description = (toolInput.status as string) || "";
-        } else if (toolName === "TaskCreate") {
-          teamEvent = "task_update";
-          agentName = "lead";
-          description = (toolInput.subject as string) || "";
-        }
-
-        outputs.push({
-          type: "tool_call",
-          content: description,
-          toolName,
-          toolInput,
-          agentName,
-          teamEvent,
-        });
-      }
-    }
-  } else if (eventType === "user") {
-    const message = event.message as Record<string, unknown> | undefined;
-    const content = (message?.content as Array<Record<string, unknown>>) || [];
-
-    for (const block of content) {
-      if ((block.type as string) === "tool_result") {
-        const isError = block.is_error as boolean;
-
-        // Enrich tool_result with team context from the last tool_call
-        let agentName: string | undefined;
-        let teamEvent: StreamEvent["teamEvent"];
-
-        if (lastToolCall) {
-          if (lastToolCall.name === "Task" && lastToolCall.input.team_name) {
-            teamEvent = "teammate_message";
-            agentName = (lastToolCall.input.name as string) || "teammate";
-          } else if (lastToolCall.name === "TeamCreate") {
-            teamEvent = "team_create";
-            agentName = "lead";
-          } else if (lastToolCall.name === "SendMessage") {
-            teamEvent = "teammate_message";
-            agentName = (lastToolCall.input.recipient as string) || "teammate";
-          } else if (
-            lastToolCall.name === "TaskUpdate" ||
-            lastToolCall.name === "TaskCreate"
-          ) {
-            teamEvent = "task_update";
-            agentName = "lead";
-          }
-        }
-
-        outputs.push({
-          type: "tool_result",
-          content: isError ? "failed" : "success",
-          isError,
-          agentName,
-          teamEvent,
-        });
-      }
-    }
-  }
-  // "result" and other event types emit nothing here
-
-  return { outputs, lastToolCall };
-}
-
-interface ParsedStreamLine {
-  outputs: StreamEvent[];
-  lastToolCall: ToolCallRef | null;
-  /** Final result text, set only for a "result" event */
-  result?: string;
-  /** Set when a tool_use input contains a holdout needle; the tool's name only */
-  holdoutAccess?: { toolName: string };
-  /** total_cost_usd of a "result" event, when it is a finite non-negative number */
-  costUsd?: number;
-}
-
-/**
- * Parse one raw stdout line from `claude --output-format stream-json`.
- * Blank lines yield no output; non-JSON lines are surfaced as text. With
- * holdout `needles`, a tool_use whose input contains one is flagged in
- * `holdoutAccess`, whatever else the line parses to.
- */
-function parseStreamLine(
-  line: string,
-  lastToolCall: ToolCallRef | null,
-  needles: HoldoutNeedles = [],
-): ParsedStreamLine {
-  if (!line.trim()) return { outputs: [], lastToolCall };
-
-  let event: unknown;
-  try {
-    event = JSON.parse(line);
-  } catch {
-    return { outputs: [{ type: "text", content: line }], lastToolCall };
-  }
-
-  if (typeof event !== "object" || event === null || Array.isArray(event)) {
-    return { outputs: [{ type: "text", content: line }], lastToolCall };
-  }
-
-  const record = event as Record<string, unknown>;
-  const access = findHoldoutToolUse(record, needles);
-  const flag = access ? { holdoutAccess: access } : {};
-  let parsed: ReturnType<typeof parseStreamEvent>;
-  try {
-    parsed = parseStreamEvent(record, lastToolCall);
-  } catch {
-    // Valid JSON with an unexpected shape: surface the raw line instead of aborting the loop
-    return {
-      outputs: [{ type: "text", content: line }],
-      lastToolCall,
-      ...flag,
-    };
-  }
-  if (record.type === "result") {
-    const cost = record.total_cost_usd;
-    const costUsd =
-      typeof cost === "number" && Number.isFinite(cost) && cost >= 0
-        ? { costUsd: cost }
-        : {};
-    return {
-      ...parsed,
-      result: (record.result as string) || "",
-      ...costUsd,
-      ...flag,
-    };
-  }
-  return { ...parsed, ...flag };
 }
 
 /**
