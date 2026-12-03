@@ -88,12 +88,19 @@ import {
   sandboxProjectPath,
 } from "./sandbox.ts";
 import { FORWARD_DIR, startForwarder } from "./sandbox-forward.ts";
+import {
+  isUsageLimit,
+  UsageLimitError,
+  usageLimitResetAt,
+  waitUntil,
+} from "./usage-limit.ts";
 import { verifyCandidate } from "./verifier.ts";
 import {
   checkWorktreeSupport,
   cleanStaleWorktrees,
   createWorktree,
   mergeConclusions,
+  mergeIncumbent,
   parseWorkers,
   removeWorktrees,
   splitConclusions,
@@ -139,6 +146,10 @@ export interface RunnerConfig {
   promotionDeps?: Partial<PromotionDeps>;
   /** Replaces the holdout lookup and scoring of the completion gate (tests); its verifier is promotionDeps.verify */
   completionDeps?: Partial<CompletionDeps>;
+  /** How often a worker waiting out a Claude usage limit checks for a stop or the budget (default 15 s; tests) */
+  usageLimitPollMs?: number;
+  /** When to retry after a usage-limit message (default: a minute after the reset it states; tests) */
+  usageLimitResetAt?: (message: string) => number;
 }
 
 type CompletionBlockedReason =
@@ -199,6 +210,8 @@ interface WorkerCtx {
   feedback: string[];
   /** False once its claude process failed; the other worker carries on */
   alive: boolean;
+  /** The usage-limit message its claude printed in this iteration, if any */
+  usageLimit: string | null;
 }
 
 /** What a worker's iteration hands back for judging */
@@ -227,6 +240,7 @@ const newWorker = (
   iterationCost: null,
   feedback: [],
   alive: true,
+  usageLimit: null,
 });
 
 const BASE_PROMPT = `Read .ml-ralph/RALPH.md for instructions.
@@ -433,6 +447,16 @@ export class RalphRunner {
         if (this.pinnedHashes && this.workers.length < workerCount.workers) {
           await this.startWorkers(workerCount.workers);
         }
+        if (
+          this.pinnedHashes &&
+          !baselineRecorded &&
+          workerCount.workers === 1
+        ) {
+          // One worker runs in the project itself: it starts from the incumbent too
+          this.noteIncumbentMerge(
+            await mergeIncumbent(this.config.projectPath),
+          );
+        }
         if (gate.migrated) {
           await this.appendLogEvent({
             type: "lock_migrated",
@@ -568,18 +592,25 @@ export class RalphRunner {
         conclusions: earlier.get(n) ?? "",
       });
       this.worktrees.push(worktree);
-      if (worktree.note) {
-        this.config.onOutput?.({
-          type: "error",
-          content: `Worker ${n}: ${worktree.note}`,
-          isError: true,
-        });
-      }
+      this.noteIncumbentMerge(worktree.note, n);
       const worker = newWorker(n, worktree.dir, true, worktree.env);
       worker.feedback.push(...carried);
       this.workers.push(worker);
     }
     await this.syncConclusions();
+  }
+
+  /** Show why a new run could not start from the incumbent */
+  private noteIncumbentMerge(
+    note: string | null | undefined,
+    worker?: number,
+  ): void {
+    if (!note) return;
+    this.config.onOutput?.({
+      type: "error",
+      content: worker ? `Worker ${worker}: ${note}` : note,
+      isError: true,
+    });
   }
 
   /** Merge the workers' own conclusions.md files into the project's, the one every prompt inlines */
@@ -606,17 +637,47 @@ export class RalphRunner {
     const conclusionsBefore = await readConclusions(w.dir);
     const logLinesBefore = await countLogLines(this.config.projectPath);
     const startedAt = new Date().toISOString();
-    let result: string;
-    try {
-      result = await this.runIteration(prompt, w);
-    } catch (error) {
-      await this.recordBudget(w);
-      await this.enforceConclusions(w, conclusionsBefore, logLinesBefore);
-      throw error;
+    let result: string | null = null;
+    while (result === null) {
+      try {
+        result = await this.runIteration(prompt, w);
+      } catch (error) {
+        await this.recordBudget(w);
+        if (error instanceof UsageLimitError && this.running) {
+          // Not a crash: the account is out of usage until the reset, then the same iteration runs again
+          await this.waitForUsageReset(w, error);
+          if (this.budgetStop) result = "";
+          if (this.running) continue;
+        }
+        await this.enforceConclusions(w, conclusionsBefore, logLinesBefore);
+        throw error;
+      }
     }
     await this.recordBudget(w);
     await this.enforceConclusions(w, conclusionsBefore, logLinesBefore);
     return { worker: w, result, startedAt };
+  }
+
+  /** Wait until a usage limit resets; a stop or an exhausted budget cuts the wait short */
+  private async waitForUsageReset(
+    w: WorkerCtx,
+    error: UsageLimitError,
+  ): Promise<void> {
+    const until = new Date(error.resetAt).toISOString();
+    this.config.onOutput?.({
+      type: "text",
+      content: `${error.detail} - waiting until ${until.slice(0, 16).replace("T", " ")} UTC, then iteration ${this.currentIteration} runs again`,
+      ...workerTag(w),
+    });
+    await waitUntil(
+      error.resetAt,
+      this.config.usageLimitPollMs ?? BUDGET_TICK_MS,
+      () => {
+        const hit = exhaustedCap(this.budgetNow());
+        if (hit) this.stopForBudget(hit);
+        return !this.running || this.budgetStop !== null;
+      },
+    );
   }
 
   /**
@@ -1414,6 +1475,7 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
     const iterationId = w.tagged
       ? `${this.currentIteration}-w${w.id}`
       : String(this.currentIteration);
+    w.usageLimit = null;
     // Inject an initial log event so the TUI shows something immediately
     await resetExperimentCount(this.config.projectPath, iterationId);
     await this.appendLogEvent(
@@ -1613,6 +1675,14 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
       } catch {
         // Ignore stderr read errors
       }
+      const limit =
+        w.usageLimit ?? (isUsageLimit(stderrText) ? stderrText : null);
+      if (limit) {
+        const resetAt = (this.config.usageLimitResetAt ?? usageLimitResetAt)(
+          limit,
+        );
+        throw new UsageLimitError(resetAt, oneLine(limit));
+      }
       const errorDetail =
         stderrText.trim().slice(-500) || `exit code ${exitCode}`;
       throw new Error(`Claude process failed: ${errorDetail}`);
@@ -1633,6 +1703,12 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
     w.lastToolCall = parsed.lastToolCall;
     for (const output of parsed.outputs) {
       this.config.onOutput?.(w.tagged ? { ...output, worker: w.id } : output);
+      if (output.type === "text" && isUsageLimit(String(output.content))) {
+        w.usageLimit = String(output.content);
+      }
+    }
+    if (parsed.result && isUsageLimit(parsed.result)) {
+      w.usageLimit = parsed.result;
     }
     if (parsed.holdoutAccess && !this.holdoutAccess) {
       this.holdoutAccess = { ...parsed.holdoutAccess, worker: w };
