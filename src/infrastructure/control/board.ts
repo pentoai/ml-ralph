@@ -4,8 +4,9 @@
  * Each tab shows the incumbent over time with every runner eval as a dot
  * (coloured by worker) and the Kaggle public scores next to them, every
  * tested idea, the submissions, and one lane per worker with its phases,
- * evals, GPU jobs and the points where the workers' conclusions merged. The
- * page has no scripts and loads nothing, so it opens anywhere.
+ * evals, GPU jobs and the points where the workers' conclusions merged. Long
+ * idle stretches are collapsed on both time axes, with a toggle back to real
+ * time. The page has no scripts and loads nothing, so it opens anywhere.
  */
 
 import { stat } from "node:fs/promises";
@@ -20,6 +21,13 @@ import {
   workerClass,
 } from "./board-charts.ts";
 import { type BoardRun, deriveRun, type IdeaRow } from "./board-data.ts";
+import {
+  collapsedAxis,
+  idleGaps,
+  idleLabel,
+  realAxis,
+  type TimeAxis,
+} from "./board-time.ts";
 import type { OpResult } from "./setup.ts";
 import { parseSnapshot, type Snapshot, takeSnapshot } from "./snapshot.ts";
 
@@ -42,6 +50,10 @@ main{max-width:1040px;margin:0 auto;padding:16px}h1{font-size:20px;margin:0 0 4p
 .dot,.tick-dot{stroke:var(--card);stroke-width:1}.w0{fill:var(--w0)}.w1{fill:var(--w1)}.w2{fill:var(--w2)}
 .phase.understand{fill:var(--understand)}.phase.strategize{fill:var(--strategize)}.phase.execute{fill:var(--execute)}.phase.reflect{fill:var(--reflect)}
 .gpu{fill:var(--gpu)}.merge{stroke:var(--fg);stroke-dasharray:2 3;opacity:.6}
+.gap rect{fill:var(--line);opacity:.55}.gap line{stroke:var(--muted);stroke-dasharray:3 2}.gap-label{fill:var(--muted);font-size:11px}
+.collapse{position:absolute;opacity:0}.collapse+label{display:inline-block;margin:8px 0 0;padding:4px 10px;border:1px solid var(--line);border-radius:999px;cursor:pointer;color:var(--muted);font-size:12px}
+.collapse+label::before{content:"☐ "}.collapse:checked+label::before{content:"☑ "}.collapse:focus-visible+label{outline:2px solid var(--w1)}
+.collapse:checked~.t-real,.collapse:not(:checked)~.t-compact{display:none}
 .legend{display:flex;flex-wrap:wrap;gap:12px;color:var(--muted);font-size:12px;margin:6px 0}.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:-1px}
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--muted);font-weight:600}td.num{font-variant-numeric:tabular-nums;white-space:nowrap}code{font-size:12px}.empty{color:var(--muted)}
@@ -151,14 +163,33 @@ function submissionsTable(run: BoardRun): string {
   return `<div class="scroll"><table><thead><tr><th>When</th><th>Eval</th><th>Commit</th><th>Search score</th><th>Public</th><th>Private</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
+/** The score chart and the worker lanes on one time axis */
+const charts = (run: BoardRun, axis: TimeAxis) =>
+  `<h2>Score over time</h2>${scoreChart(run, axis)}${legend(run)}
+<h2>Workers</h2>${laneChart(run, axis)}${laneLegend}`;
+
+/**
+ * With idle stretches (a run stopped and started again later), the charts
+ * come twice: collapsed by default, and in real time behind a toggle. CSS
+ * only, so the page still has no scripts.
+ */
+function timeline(run: BoardRun, i: number): string {
+  const real = realAxis(run.t0, run.t1);
+  const gaps = idleGaps(run);
+  if (gaps.length === 0) return charts(run, real);
+  const idle = gaps.map(idleLabel).join(", ");
+  return `<input type="checkbox" class="collapse" id="collapse${i}" checked><label for="collapse${i}">Collapse idle periods (${esc(idle)})</label>
+<div class="t-compact">${charts(run, collapsedAxis(run.t0, run.t1, gaps))}</div>
+<div class="t-real">${charts(run, real)}</div>`;
+}
+
 function panel(run: BoardRun, i: number): string {
   const s = run.snapshot;
   return `<section class="panel" id="panel${i}">
 <h1>${esc(run.name)}</h1>
 <p class="sub">${esc(s.project_path)} · snapshot ${esc(s.taken_at)} · started ${esc(new Date(run.t0).toISOString())}</p>
 ${tiles(run)}
-<h2>Score over time</h2>${scoreChart(run)}${legend(run)}
-<h2>Workers</h2>${laneChart(run)}${laneLegend}
+${timeline(run, i)}
 <h2>Every tested idea</h2>${ideasTable(run)}
 <h2>Kaggle submissions</h2>${submissionsTable(run)}
 </section>`;

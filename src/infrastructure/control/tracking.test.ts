@@ -393,6 +393,41 @@ describe("board page", () => {
     expect(html).toContain("0.9050");
   });
 
+  test("a long idle stretch is collapsed by default, with a toggle back to real time", async () => {
+    await fixture();
+    const s = await snap();
+    const later = (h: number) => new Date(T0 + h * 3_600_000).toISOString();
+    const resumed = {
+      ...s,
+      events: [
+        ...s.events,
+        {
+          ts: later(30),
+          type: "phase",
+          worker: 1,
+          phase: "EXECUTE",
+          summary: "run 2",
+        },
+        {
+          ts: later(31),
+          type: "budget_status",
+          worker: 1,
+          run_id: "r2",
+          iteration: 1,
+        },
+      ],
+    } as unknown as Snapshot;
+    const html = renderBoard([resumed]);
+    expect(html).toContain('id="collapse0" checked');
+    expect(html).toContain("Collapse idle periods (29.");
+    expect(html).toContain('class="t-compact"');
+    expect(html).toContain('class="t-real"');
+    expect(html.match(/class="gap"/g)).toHaveLength(2);
+    expect(html).not.toContain("<script");
+    // Without a gap there is one set of charts and no toggle
+    expect(renderBoard([s])).not.toContain('class="collapse"');
+  });
+
   test("an empty project still renders", async () => {
     const html = renderBoard([await snap()]);
     expect(html).toContain("No runner-scored eval yet.");
