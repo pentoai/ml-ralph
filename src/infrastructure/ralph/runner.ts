@@ -208,6 +208,7 @@ interface WorkerCtx {
   /** Name of the container claude runs in, in sandbox mode */
   container: string | null;
   lastToolCall: ToolCallRef | null;
+  /** The running total_cost_usd of its current claude session; null until a result event reports one */
   iterationCost: number | null;
   /** The runner's decisions on this worker's candidates, for its next prompt */
   feedback: string[];
@@ -1628,7 +1629,7 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
 
   /**
    * Read claude's stdout until it ends (or the holdout guard fired) and return
-   * the final result text; a non-zero exit is an error unless the guard killed it
+   * the text of its result events; a non-zero exit is an error unless the guard killed it
    */
   private async readIteration(proc: Subprocess, w: WorkerCtx): Promise<string> {
     let fullResult = "";
@@ -1723,15 +1724,26 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
       this.killAllAgents();
     }
     if (parsed.costUsd !== undefined) {
-      this.budgetUsd += parsed.costUsd;
-      w.iterationCost = (w.iterationCost ?? 0) + parsed.costUsd;
+      // total_cost_usd is the session's running total: a session that goes on after a background task finishes reports it again
+      this.budgetUsd += Math.max(0, parsed.costUsd - (w.iterationCost ?? 0));
+      w.iterationCost = Math.max(parsed.costUsd, w.iterationCost ?? 0);
       const status = this.budgetNow();
       this.config.onBudget?.(status);
       const cap = exhaustedCap(status);
       if (cap === "usd") this.stopForBudget(cap);
     }
-    return parsed.result ?? fullResult;
+    return joinResults(fullResult, parsed.result);
   }
+}
+
+/**
+ * The session's result text so far, with a new result event's text added. A
+ * session whose agent left a background task running emits one result per
+ * turn: a <candidate_complete> in an earlier turn must survive the later ones.
+ */
+function joinResults(sofar: string, next: string | undefined): string {
+  if (!next) return sofar;
+  return sofar ? `${sofar}\n\n${next}` : next;
 }
 
 /**

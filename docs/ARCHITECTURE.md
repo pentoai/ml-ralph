@@ -210,7 +210,7 @@ The promotion gate (below) consumes these files and reads scores only from `metr
 
 ### Promotion gate (`infrastructure/ralph/promotion.ts`)
 
-The agent no longer declares success. It prints `<candidate_complete eval_id="...">` and the runner decides whether that candidate becomes the incumbent, the best candidate so far. After each iteration `RalphRunner` looks for the last `<candidate_complete>` in the agent's final output and calls `judgeCandidate`.
+The agent no longer declares success. It prints `<candidate_complete eval_id="...">` and the runner decides whether that candidate becomes the incumbent, the best candidate so far. After each iteration `RalphRunner` looks for the last `<candidate_complete>` in the text of the session's `result` events and calls `judgeCandidate`. A session can have several: when the agent leaves a background task running, `claude -p` starts another turn when the task finishes, and each turn ends with its own `result`, so a candidate handed in before that turn still counts.
 
 **Rule.** The candidate is promoted only when all of these hold:
 

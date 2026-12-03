@@ -290,7 +290,7 @@ Tool execution results are returned as user messages.
 
 #### 5. Result
 
-Final result message with cost and usage information.
+Result message with cost and usage information, at the end of each turn. A `-p` session normally has one turn, but when the agent leaves a background task running (`run_in_background`), the task's completion starts another turn with its own `result`. `total_cost_usd` and `modelUsage` are the session's running totals, not that turn's, while `usage` and `num_turns` cover only that turn.
 
 ```json
 {
