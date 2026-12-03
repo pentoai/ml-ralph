@@ -71,12 +71,3 @@ export class IdleStop {
     return end ? this.count : null;
   }
 }
-
-/** The operator's hints as the prompt shows them (null: none) */
-export function formatHints(hints: string[]): string | null {
-  if (hints.length === 0) return null;
-  if (hints.length === 1)
-    return `\n\nUser hint for this iteration:\n${hints[0]}`;
-  const list = hints.map((h, i) => `${i + 1}. ${h}`).join("\n");
-  return `\n\nUser hints for this iteration:\n${list}`;
-}

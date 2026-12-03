@@ -327,9 +327,17 @@ describe("operating a run from the CLI", () => {
     expect(s.run.end_reason).toBe("user_stopped");
     expect((await cli(["report"])).stdout).toContain("End reason: user_quit");
 
-    // Nothing is left to stop or to hint
+    // Nothing is left to stop; a hint now waits for the next run's first iteration
     expect((await cli(["stop"])).code).toBe(1);
-    expect((await cli(["hint", "x"])).code).toBe(1);
+    const queued = await cli(["hint", "start", "from", "stacking"]);
+    expect(queued.code).toBe(0);
+    expect(queued.stdout).toContain("first iteration of the next run");
+    expect((await cli(["start", "--max-iterations", "1"])).code).toBe(0);
+    await waitFor("the queued hint to reach the first prompt", async () =>
+      (
+        await readFile(join(stubDir, "prompt-1"), "utf8").catch(() => "")
+      ).includes("start from stacking"),
+    );
   }, 120_000);
 
   test("a changed eval file pauses the run until the operator re-locks it", async () => {

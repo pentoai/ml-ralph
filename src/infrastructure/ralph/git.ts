@@ -2,6 +2,9 @@
  * Small git helpers shared by `ml-ralph eval` and the promotion gate
  */
 
+/** Tag that always points at the commit of the current incumbent */
+export const BEST_TAG = "ralph/best";
+
 export async function runGit(
   projectPath: string,
   args: string[],

@@ -84,7 +84,7 @@ Run:
   ml-ralph start [--max-iterations N] [--workers 1|2] [--sandbox docker|none]
                                   Start a run in the background
   ml-ralph stop                   Stop it and write the report
-  ml-ralph hint "<text>"          Guidance for the next iteration
+  ml-ralph hint "<text>"          Guidance for every worker's next iteration (or the next run)
   ml-ralph contract relock|stop   Answer a pause (a locked eval file changed)
 
 Watch:
