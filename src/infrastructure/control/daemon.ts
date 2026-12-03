@@ -106,6 +106,12 @@ export async function runDaemon(options: DaemonOptions): Promise<RunState> {
     onBudget: (budget) => {
       void save({ budget });
     },
+    onUsageLimit: (until) => {
+      void save({
+        waiting_until:
+          until === null ? undefined : new Date(until).toISOString(),
+      });
+    },
     onComplete: (reason) => {
       end.reason = reason;
     },
@@ -213,6 +219,7 @@ export async function runDaemon(options: DaemonOptions): Promise<RunState> {
     end_reason: reason,
     ended_at: new Date().toISOString(),
     contract_change: undefined,
+    waiting_until: undefined,
     ...(thrown ? { error: thrown } : {}),
     ...(reason === "error" && !thrown && !state.error
       ? { error: "the run ended without a reason (see daemon.log)" }

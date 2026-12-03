@@ -630,11 +630,10 @@ for line in sys.stdin:
 });
 
 describe("RALPH_MD", () => {
-  test("tells the agent to run tune and eval through the pinned command", () => {
-    expect(TUNE_COMMAND).toMatch(/^bunx @pentoai\/ml-ralph@\S+ tune$/);
+  test("tells the agent to run tune and eval through the runner's ml-ralph", () => {
+    expect(TUNE_COMMAND).toBe("ml-ralph tune");
     expect(RALPH_MD).toContain(`${TUNE_COMMAND} --space space.json`);
     expect(RALPH_MD).toContain("numeric or categorical hyperparameters");
-    expect(RALPH_MD).not.toMatch(/^ml-ralph tune/m);
     expect(RALPH_MD).toContain(`run \`${EVAL_COMMAND}\`, and cite`);
   });
 });

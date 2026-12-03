@@ -332,7 +332,11 @@ describe("operating a run from the CLI", () => {
     const queued = await cli(["hint", "start", "from", "stacking"]);
     expect(queued.code).toBe(0);
     expect(queued.stdout).toContain("first iteration of the next run");
-    expect((await cli(["start", "--max-iterations", "1"])).code).toBe(0);
+    // continue starts the stopped run again with its settings; the hint reaches its first prompt
+    const continued = await cli(["continue", "--max-iterations", "1"]);
+    expect(continued.code).toBe(0);
+    expect(continued.stdout).toContain("up to 1 iterations, 1 worker)");
+    expect(continued.stdout).toContain("The last run ended: user_stopped");
     await waitFor("the queued hint to reach the first prompt", async () =>
       (
         await readFile(join(stubDir, "prompt-1"), "utf8").catch(() => "")
@@ -455,6 +459,7 @@ describe("operating a run over MCP", () => {
       "approve",
       "set_holdout",
       "start",
+      "continue",
       "stop",
       "hint",
       "results",

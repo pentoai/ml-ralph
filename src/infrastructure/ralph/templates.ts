@@ -2,18 +2,20 @@
  * ML-Ralph templates - new cognitive model with kanban
  */
 
-import pkg from "../../../package.json" with { type: "json" };
-
-/** How the agent runs `ml-ralph log`, pinned to the version whose CLI has the command */
-const LOG_COMMAND = `bunx @pentoai/ml-ralph@${pkg.version} log`;
+/**
+ * How the agent runs `ml-ralph log`. The runner puts its own CLI first on the
+ * agent's PATH as `ml-ralph` (agent-bin.ts; the sandbox image has the same
+ * name), so the command always matches the runner's version.
+ */
+const LOG_COMMAND = "ml-ralph log";
 
 /** How the agent starts a training job the runner and TUI can track */
-const JOB_COMMAND = `bunx @pentoai/ml-ralph@${pkg.version} job start`;
+const JOB_COMMAND = "ml-ralph job start";
 
 /** How the agent submits a candidate for scoring by the runner */
-export const EVAL_COMMAND = `bunx @pentoai/ml-ralph@${pkg.version} eval`;
-/** How the agent runs `ml-ralph tune`, pinned like the other commands */
-export const TUNE_COMMAND = `bunx @pentoai/ml-ralph@${pkg.version} tune`;
+export const EVAL_COMMAND = "ml-ralph eval";
+/** How the agent runs `ml-ralph tune` */
+export const TUNE_COMMAND = "ml-ralph tune";
 
 export const RALPH_MD = `# Ralph - Autonomous ML Agent
 
