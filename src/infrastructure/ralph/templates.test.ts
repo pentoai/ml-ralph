@@ -81,3 +81,8 @@ describe("plateaus", () => {
     expect(RALPH_MD).toContain("Compare seed by seed");
   });
 });
+
+test("RALPH_MD says rubrics are code checks, never score thresholds", () => {
+  expect(RALPH_MD).toContain("a rubric is never a score threshold");
+  expect(RALPH_MD).toContain("Log a new hypothesis, with its own rubrics");
+});

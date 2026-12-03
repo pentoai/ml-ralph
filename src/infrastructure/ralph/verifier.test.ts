@@ -399,6 +399,10 @@ describe("verifyCandidate: prompt", () => {
     expect(prompt).toContain("1. uses only train split for fitting");
     expect(prompt).toContain("2. seeds fixed");
     expect(prompt).toContain("Hypothesis H-001");
+    // A score threshold among the rubrics is left to the runner's own score check
+    expect(prompt).toContain(
+      "A rubric that sets a score or metric threshold is not an implementation rubric",
+    );
   });
 
   test("diffs against the baseline when there is no incumbent", async () => {
