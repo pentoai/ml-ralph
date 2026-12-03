@@ -677,7 +677,7 @@ A \`hypothesis\` event is rejected unless all of these are present:
 - \`id\` (string): e.g. \`H-001\`; experiments and decisions refer to it as \`hypothesis_id\`
 - \`claim\` (string): one falsifiable sentence
 - \`expected_delta\` (number): the change you expect in the primary metric vs the incumbent, in metric units (negative for a metric you minimize)
-- \`rubrics\` (non-empty array of strings): checks an independent verifier applies to your diff
+- \`rubrics\` (non-empty array of strings): implementation checks an independent verifier applies to your diff, such as "the target encoding is fit inside each training fold only". The verifier reads code, not scores, so a rubric is never a score threshold ("cv5 mean > 0.8367"): the runner scores every candidate itself and promotes it only when it beats the incumbent by more than seed noise. Log a new hypothesis, with its own rubrics, for each new candidate idea instead of citing an old one.
 - \`kill_criterion\` (string): the observable result that makes you drop the hypothesis
 
 Other types have more required fields than \`type\`: the table above lists them. \`phase\` takes \`UNDERSTAND\`, \`STRATEGIZE\`, \`EXECUTE\` or \`REFLECT\`; \`status\` takes \`running\`, \`paused\` or \`complete\`; \`metrics\` maps names to numbers.

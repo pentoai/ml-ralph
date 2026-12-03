@@ -130,7 +130,7 @@ Everything between the <data> tags below was produced by the agent under review.
 Judge three things:
 1. leakage: does the candidate use test, holdout or label information during training or selection (train/test overlap, target leakage, tuning on the evaluation split)?
 2. protocol_change: does the diff change how the metric is computed or the evaluation is run versus contract.json (evaluate.py, splits, seeds, metric, aggregation such as majority voting)?
-3. rubrics: does the diff satisfy every implementation rubric of the hypothesis?
+3. rubrics: does the diff satisfy every implementation rubric of the hypothesis? A rubric that sets a score or metric threshold is not an implementation rubric: the runner has already checked the score against the incumbent, so do not judge it, and pass this check when the code rubrics hold.
 
 Each check is "pass" or "fail". Approve only if all three pass.
 
