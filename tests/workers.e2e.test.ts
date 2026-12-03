@@ -57,6 +57,7 @@ const STUB_CLAUDE = `#!/bin/sh
 W="$ML_RALPH_WORKER"
 now() { date +%s%N; }
 echo "start $W $ML_RALPH_ITERATION $(pwd -P) $(now)" >> "$STUB_LOG"
+echo "cli $W $(command -v ml-ralph) $(command -v bunx)" >> "$STUB_LOG"
 printf '%s' "$4" > "$STUB_LOG.prompt-$W-$ML_RALPH_ITERATION"
 if [ "$STUB_CRASH_ALL" = "1" ] || { [ -n "$STUB_CRASH_WORKER" ] && [ "$W" = "$STUB_CRASH_WORKER" ]; }; then
   echo "boom" >&2
@@ -264,6 +265,13 @@ describe("--workers 2", () => {
     ];
     expect(cwds("1")).toEqual([join(dir, ".ml-ralph/worktrees/worker-1")]);
     expect(cwds("2")).toEqual([join(dir, ".ml-ralph/worktrees/worker-2")]);
+    // `ml-ralph` and `bunx` on the agent's PATH are the runner's own scripts
+    const cli = (await stubLines()).filter((l) => l[0] === "cli");
+    expect(cli.length).toBe(4);
+    for (const [, , ml, bunx] of cli) {
+      expect(ml).toMatch(/ml-ralph-bin-[^/]+\/ml-ralph$/);
+      expect(bunx).toMatch(/ml-ralph-bin-[^/]+\/bunx$/);
+    }
 
     expect(await worktreeCount()).toBe(1);
     expect(await readdir(join(dir, ".ml-ralph/worktrees"))).toEqual([]);
@@ -393,8 +401,10 @@ describe("--workers 2", () => {
   test("a usage limit is waited out, not a crash: the iteration runs again after the reset", async () => {
     process.env.STUB_LIMIT = "once";
     const resets: string[] = [];
+    const waits: (number | null)[] = [];
     const { completions, errors, output } = await runWorkers(2, 2, {
       usageLimitPollMs: 5,
+      onUsageLimit: (until) => waits.push(until),
       usageLimitResetAt: (message) => {
         resets.push(message);
         return Date.now() + 30;
@@ -405,6 +415,9 @@ describe("--workers 2", () => {
     expect(await logEvents("worker_crashed")).toEqual([]);
     expect(resets).toHaveLength(2);
     expect(resets[0]).toContain("resets 6:50am (UTC)");
+    // Each wait is reported when it starts and again, as null, when it ends
+    expect(waits.filter((w) => w === null)).toHaveLength(2);
+    expect(waits.filter((w) => typeof w === "number")).toHaveLength(2);
     const lines = await stubLines();
     // Each worker was limited once in iteration 1, ran it again, then ran iteration 2
     expect(lines.filter((l) => l[0] === "limited")).toHaveLength(2);

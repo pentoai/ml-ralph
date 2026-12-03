@@ -49,6 +49,8 @@ export interface RunState {
   budget?: BudgetStatus;
   /** Set while paused: what changed, and why the last re-lock failed */
   contract_change?: { changes: string; relock_error?: string };
+  /** Set while a Claude usage limit pauses the run: when it carries on (ISO time) */
+  waiting_until?: string;
   end_reason?: RunEndReason;
   ended_at?: string;
   /** The last error the runner reported (one line) */

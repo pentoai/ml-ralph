@@ -14,6 +14,7 @@ import {
   TRACKING_COMMANDS,
   TRACKING_HELP,
 } from "./cli-tracking.ts";
+import { continueRun } from "./continue-run.ts";
 import { MANUAL } from "./manual.ts";
 import {
   approve,
@@ -33,6 +34,7 @@ import {
   stopJobById,
   stopRun,
   tailJob,
+  utcMinute,
 } from "./ops.ts";
 import {
   isRunLive,
@@ -45,6 +47,7 @@ import type { OpResult } from "./setup.ts";
 export const CONTROL_COMMANDS = [
   "status",
   "start",
+  "continue",
   "stop",
   "hint",
   "results",
@@ -110,6 +113,11 @@ function renderStatus(s: StatusReport): string {
   const lines = [
     `Project  ${s.project_path}`,
     `Run      ${run}`,
+    ...(r.waiting_until && r.state !== "ended"
+      ? [
+          `Waiting  Claude usage limit: iteration ${r.iteration} runs again at ${utcMinute(r.waiting_until)}`,
+        ]
+      : []),
     ...(r.contract_change
       ? [
           `Paused   locked eval file changed: ${r.contract_change.changes}${r.contract_change.relock_error ? ` (re-lock failed: ${r.contract_change.relock_error})` : ""}`,
@@ -191,6 +199,8 @@ function renderOutputLine(line: OutputLine): string {
 const HELP: Record<string, string> = {
   start:
     "Usage: ml-ralph start [--max-iterations N] [--workers 1|2] [--sandbox docker|none] [--project <path>]",
+  continue:
+    "Usage: ml-ralph continue [--max-iterations N] [--project <path>]\n\nStarts the last run again with its workers and sandbox and the iterations it had left (or N).",
   hint: 'Usage: ml-ralph hint "<text>"',
   holdout:
     "Usage: ml-ralph holdout set <absolute path outside the project>\n       ml-ralph holdout status",
@@ -219,6 +229,28 @@ async function followLogs(project: string, lines: number): Promise<CliResult> {
     await new Promise((r) => setTimeout(r, 1000));
   }
   return { code: 0, stdout: "", stderr: "" };
+}
+
+/** `continue [--max-iterations N]`: the last run again, with its settings */
+async function continueCommand(
+  project: string,
+  flags: Parsed["flags"],
+  asJson: boolean,
+): Promise<CliResult> {
+  const maxIterations = positiveInt(flags.get("--max-iterations"), 0);
+  if (maxIterations === null) {
+    return fail("--max-iterations must be a whole number >= 1");
+  }
+  const result = await continueRun(project, {
+    ...(maxIterations > 0 ? { maxIterations } : {}),
+  });
+  if (!result.ok) return fail(result.error);
+  const { run, previous } = result;
+  if (asJson) return json(run);
+  const workers = `${run.workers} worker${run.workers > 1 ? "s" : ""}`;
+  return ok(
+    `Run continued in the background (pid ${run.pid}, up to ${run.max_iterations} iterations, ${workers}). The last run ended: ${previous.end_reason ?? "unknown"} after iteration ${previous.iteration}/${previous.max_iterations}.\nWatch it with \`ml-ralph status\` or \`ml-ralph logs --follow\`.`,
+  );
 }
 
 export async function runControlCommand(
@@ -285,6 +317,9 @@ export async function runControlCommand(
             `Run started in the background (pid ${result.run.pid}, up to ${result.run.max_iterations} iterations).\nWatch it with \`ml-ralph status\`, \`ml-ralph results\`, \`ml-ralph logs --follow\` or \`ml-ralph tui\`.`,
           );
     }
+
+    case "continue":
+      return continueCommand(project, flags, asJson);
 
     case "stop": {
       const result = await stopRun(project);

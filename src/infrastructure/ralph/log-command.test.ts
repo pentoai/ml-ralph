@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import pkg from "../../../package.json" with { type: "json" };
 import { runLogCommand } from "./log-command.ts";
 import { RALPH_MD } from "./templates.ts";
 
@@ -238,7 +237,8 @@ describe("hypothesis fields", () => {
 
 describe("RALPH_MD", () => {
   test("logs through ml-ralph log, never by echoing into log.jsonl", () => {
-    expect(RALPH_MD).toContain(`bunx @pentoai/ml-ralph@${pkg.version} log `);
+    expect(RALPH_MD).toContain("ml-ralph log ");
+    expect(RALPH_MD).not.toContain("bunx @pentoai");
     expect(RALPH_MD).not.toMatch(/echo[^\n]*log\.jsonl/);
     expect(RALPH_MD).not.toMatch(/>>\s*\S*log\.jsonl/);
   });

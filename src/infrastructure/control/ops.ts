@@ -296,6 +296,7 @@ interface RunView {
   error?: string;
   pending_hints?: number;
   contract_change?: RunState["contract_change"];
+  waiting_until?: string;
 }
 
 export interface StatusReport {
@@ -326,6 +327,7 @@ function viewRun(state: RunState | null): RunView {
     ...(state.contract_change
       ? { contract_change: state.contract_change }
       : {}),
+    ...(state.waiting_until ? { waiting_until: state.waiting_until } : {}),
   };
   // The process died without writing its end (killed outright, a reboot)
   if (state.status !== "ended" && !isPidAlive(state.pid)) {
@@ -334,25 +336,31 @@ function viewRun(state: RunState | null): RunView {
       state: "ended",
       end_reason: "error",
       error: "the run's process is gone without a recorded end",
+      waiting_until: undefined,
     };
   }
   return view;
 }
 
+/** "2026-12-03 06:51 UTC" */
+export const utcMinute = (iso: string) =>
+  `${iso.slice(0, 16).replace("T", " ")} UTC`;
+
 const END_NOTES: Record<NonNullable<RunState["end_reason"]>, string> = {
   completed:
     "the run completed: the verifier approved and the sealed holdout met the success criteria; read the report",
   max_iterations:
-    "the iteration limit was reached and the run is not complete; read the results, then start again to continue",
-  idle: "the agents ran no eval for max_idle_iterations iterations in a row, so the run ended; send a hint with something new to try and start again",
+    "the iteration limit was reached and the run is not complete; read the results, then `ml-ralph continue --max-iterations N` continues it",
+  idle: "the agents ran no eval for max_idle_iterations iterations in a row, so the run ended; send a hint with something new to try, then `ml-ralph continue`",
   budget_exhausted:
-    "a budget cap was reached and the run is not complete; raise the cap in .ml-ralph/config.json to continue",
+    "a budget cap was reached and the run is not complete; raise the cap in .ml-ralph/config.json, then `ml-ralph continue`",
   contract_changed:
     "the run was stopped because a locked eval file changed; restore it or `ml-ralph unlock` and approve again",
   holdout_access:
     "the run was stopped because a tool call named the sealed holdout; review the log before starting again",
-  user_stopped: "the run was stopped; start again to continue",
-  error: "the run ended with an error; fix it and start again",
+  user_stopped:
+    "the run was stopped; `ml-ralph continue` continues it with the same settings",
+  error: "the run ended with an error; fix it, then `ml-ralph continue`",
 };
 
 export async function getStatus(
@@ -383,6 +391,8 @@ export async function getStatus(
   let next: string;
   if (run.state === "paused") {
     next = `the run is paused: a locked eval file changed (${run.contract_change?.changes ?? "unknown"}); answer with \`ml-ralph contract relock\` or \`ml-ralph contract stop\``;
+  } else if (live && run.waiting_until) {
+    next = `the Claude account hit its usage limit: the run waits until ${utcMinute(run.waiting_until)} and then carries on by itself`;
   } else if (live) {
     next = "the run is active: watch `ml-ralph results`, or send a hint";
   } else if (!setup.ready) {

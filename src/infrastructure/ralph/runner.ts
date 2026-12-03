@@ -10,6 +10,7 @@ import {
   readMaxAblations,
   runAblationPhase,
 } from "./ablation.ts";
+import { agentBinDir, pathWithBin } from "./agent-bin.ts";
 import {
   type BudgetCaps,
   type BudgetExhaustion,
@@ -136,6 +137,8 @@ export interface RunnerConfig {
   onComplete?: (reason: RunCompleteReason) => void;
   /** Spend and elapsed time against the caps: at start, at each result event, and while claude runs */
   onBudget?: (status: BudgetStatus) => void;
+  /** A usage limit pauses the run until `until` (epoch ms); null once it carries on */
+  onUsageLimit?: (until: number | null) => void;
   /**
    * A locked eval file changed; the run is paused until resolveContractChange
    * is called. `relockError` is set when the previous re-lock attempt failed.
@@ -669,6 +672,7 @@ export class RalphRunner {
       content: `${error.detail} - waiting until ${until.slice(0, 16).replace("T", " ")} UTC, then iteration ${this.currentIteration} runs again`,
       ...workerTag(w),
     });
+    this.config.onUsageLimit?.(error.resetAt);
     await waitUntil(
       error.resetAt,
       this.config.usageLimitPollMs ?? BUDGET_TICK_MS,
@@ -678,6 +682,7 @@ export class RalphRunner {
         return !this.running || this.budgetStop !== null;
       },
     );
+    this.config.onUsageLimit?.(null);
   }
 
   /**
@@ -1518,6 +1523,8 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
     let spawnEnv: Record<string, string | undefined> = {
       ...agentEnv,
       ...iterationEnv,
+      // `ml-ralph` in RALPH.md is this runner's own CLI
+      PATH: pathWithBin(await agentBinDir(), agentEnv.PATH),
     };
     let forwarder: { stop: () => void } | null = null;
     let container: string | null = null;

@@ -23,6 +23,7 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import * as z from "zod";
 import pkg from "../../../package.json" with { type: "json" };
 import { buildBoard } from "../control/board.ts";
+import { continueRun } from "../control/continue-run.ts";
 import { MANUAL, PROMPTS } from "../control/manual.ts";
 import {
   approve,
@@ -155,6 +156,25 @@ export const TOOLS: ToolDef[] = [
             : {}),
           ...(args.workers !== undefined ? { workers: args.workers } : {}),
           ...(args.sandbox !== undefined ? { sandbox: args.sandbox } : {}),
+        }),
+      ),
+  }),
+  tool({
+    name: "continue",
+    title: "Resume run",
+    description:
+      "Start the last run again with its workers and sandbox and the iterations it had left, after a stop, a crash, an idle end or a raised budget cap. Refuses while a run is active. Ask the user before calling this: a run spends money.",
+    input: {
+      max_iterations: count(
+        "Iteration limit (default: what the last run had left)",
+      ),
+    },
+    run: async (project, args) =>
+      unwrap(
+        await continueRun(project, {
+          ...(args.max_iterations !== undefined
+            ? { maxIterations: args.max_iterations }
+            : {}),
         }),
       ),
   }),
