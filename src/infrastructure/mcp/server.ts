@@ -44,6 +44,7 @@ import {
 } from "../control/ops.ts";
 import { takeSnapshot } from "../control/snapshot.ts";
 import { refreshSubmissions, submitIncumbent } from "../control/submit.ts";
+import { describePods, stopPods } from "../ralph/runpod/pods-command.ts";
 
 const INSTRUCTIONS = `ml-ralph runs an autonomous ML research loop in the background and verifies its results itself (locked eval, independent verifier, sealed holdout). You are the operator, not the researcher.
 
@@ -259,6 +260,21 @@ export const TOOLS: ToolDef[] = [
     readOnly: true,
     run: async (project, args) =>
       unwrap(await tailJob(project, args.job_id, args.lines ?? 50)),
+  }),
+  tool({
+    name: "pods",
+    title: "RunPod pods",
+    description:
+      'The project\'s RunPod pods when config.json sets executor.type "runpod": status, GPU, price per hour, the command holding each, and the hourly total of the running ones.',
+    readOnly: true,
+    run: async (project) => unwrap(await describePods(project)),
+  }),
+  tool({
+    name: "stop_pods",
+    title: "Stop idle pods",
+    description:
+      "Stop every RunPod pod of the project that is not running a command. Pods also stop themselves after executor.idle_stop_minutes without a command, and the runner stops them when a run ends.",
+    run: async (project) => unwrap(await stopPods(project)),
   }),
   tool({
     name: "snapshot",

@@ -82,7 +82,16 @@ Run \`status\` at any time: its \`setup.checks\` list says what is missing and
    \`"max_usd"\`, \`"max_wall_clock_minutes"\`, \`"max_gpu_hours"\`,
    \`"max_experiments_per_iteration"\`. Without a cap only the iteration limit
    stops the run.
-6. Commit the project, then **approve** once the user agrees with the PRD and
+6. **Compute** (optional) — to run evals, holdout scores and training jobs on
+   RunPod GPU pods instead of this machine, add
+   \`"executor": {"type": "runpod", "max_pods": 2, "ssh_key": "~/.ssh/<key>"}\`
+   to \`.ml-ralph/config.json\` and export \`RUNPOD_API_KEY\` (or put it in
+   \`~/.config/ml-ralph/runpod.env\`). Each command leases one pod; up to
+   \`max_pods\` run at once. A pod stops itself after
+   \`idle_stop_minutes\` (default 10) without a command, the runner stops
+   the free pods when a run ends, and \`ml-ralph pods reap\` in cron stops
+   any that slipped through.
+7. Commit the project, then **approve** once the user agrees with the PRD and
    the contract. Approval is the user's decision: ask first. The eval files
    are locked by hash when the run starts; changing them later pauses the run.
 
@@ -103,6 +112,8 @@ Run \`status\` at any time: its \`setup.checks\` list says what is missing and
   iteration of the next run. Use it sparingly: the agent is meant to work
   autonomously.
 - **jobs** / **stop_job** / **tail_job** — the training jobs the agent started.
+- **pods** / **stop_pods** — the RunPod pods of a project that uses the
+  RunPod executor, and stopping the free ones.
 - **stop** — ends the run after the current step and writes the report.
 
 Poll at a calm pace: an iteration takes minutes to hours. Checking every few
@@ -192,6 +203,9 @@ ml-ralph contract relock|stop    answer a pause                            [reso
 ml-ralph job list                training jobs                             [jobs]
 ml-ralph job stop <id>                                                     [stop_job]
 ml-ralph job tail <id>                                                     [tail_job]
+ml-ralph pods [list]             RunPod pods of the project                 [pods]
+ml-ralph pods stop               stop the pods running no command           [stop_pods]
+ml-ralph pods reap               stop the pods idle past idle_stop_minutes (for cron)
 ml-ralph snapshot [--out <file>] one JSON document for the board
 ml-ralph board <snapshot|dir>... [--out board.html]
 ml-ralph submit [--competition <slug>] [--build '<cmd>'] [--dry-run] [--refresh]

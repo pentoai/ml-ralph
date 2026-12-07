@@ -27,6 +27,7 @@ import {
 import { evalCommit } from "./git.ts";
 import { readStoredLock } from "./lock-store.ts";
 import { appendValidatedEvent, locateProject } from "./log-command.ts";
+import { executorWrapper } from "./runpod/wrapper.ts";
 import type { CommandWrapper } from "./sandbox.ts";
 import type { EvalEvent } from "./templates.ts";
 
@@ -303,6 +304,21 @@ export async function runEvaluatorSeeds(
 ): Promise<
   { ok: true; scores: EvalSeedScore[] } | { ok: false; reason: string }
 > {
+  // No sandbox: the project's executor decides where the evaluator runs (here, or on a RunPod pod)
+  const executor = options.wrap
+    ? { ok: true as const, wrap: options.wrap }
+    : await executorWrapper(options.projectDir);
+  if (!executor.ok) return { ok: false, reason: executor.error };
+  const remote = !options.wrap && executor.wrap !== undefined;
+  const holdoutPath = options.extraEnv?.[HOLDOUT_PATH_ENV];
+  options = {
+    ...options,
+    wrap: executor.wrap,
+    // A pod gets the sealed holdout copied for the run and deleted after it
+    sealedMounts:
+      options.sealedMounts ??
+      (remote && holdoutPath ? [holdoutPath] : undefined),
+  };
   const privateDir = await mkdtemp(join(tmpdir(), "ml-ralph-eval-"));
   try {
     const script = join(privateDir, "evaluate.py");
