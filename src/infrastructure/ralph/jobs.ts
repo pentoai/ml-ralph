@@ -19,6 +19,7 @@ import {
 } from "./critique.ts";
 import { HEARTBEAT_MS, readGpuHours, writeGpuJob } from "./gpu-hours.ts";
 import { findProjectDir } from "./log-command.ts";
+import { executorWrapper } from "./runpod/wrapper.ts";
 import type { CommandWrapper } from "./sandbox.ts";
 
 /** Milliseconds between SIGTERM and SIGKILL when stopping a job */
@@ -338,8 +339,13 @@ export async function runJobCommand(
   await mkdir(dirname(logPath), { recursive: true });
   const log = createWriteStream(logPath, { flags: "a" });
 
+  // No sandbox: the project's executor decides where the job runs (here, or on a RunPod pod)
+  const executor = options.wrap
+    ? { ok: true as const, wrap: options.wrap }
+    : await executorWrapper(projectDir);
+  if (!executor.ok) return fail(executor.error);
   const argv = cmd.length === 1 ? ["sh", "-c", cmd[0] as string] : cmd;
-  const wrapped = options.wrap?.(argv, { kind: "job", cwd });
+  const wrapped = executor.wrap?.(argv, { kind: "job", cwd });
   const [bin, ...binArgs] = wrapped?.argv ?? argv;
   const child = spawn(bin as string, binArgs, { cwd, detached: true });
 

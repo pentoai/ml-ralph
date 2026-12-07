@@ -22,6 +22,23 @@ interface VerifierConfig {
   recent_events?: number; // Log events included in the verifier prompt (default: 50)
 }
 
+/** See src/infrastructure/ralph/runpod/config.ts for the defaults */
+interface RunpodExecutorConfig {
+  type: "runpod";
+  max_pods?: number; // Pods at once, each running one command (default: 2)
+  gpu_types?: string[]; // RunPod GPU type ids, tried in order
+  cloud?: "ALL" | "SECURE" | "COMMUNITY";
+  image?: string;
+  idle_stop_minutes?: number; // A pod with no command for this long stops itself (default: 10)
+  ssh_key?: string; // Private key; its .pub goes on each pod (default: ~/.ssh/id_ed25519)
+  container_disk_gb?: number;
+  volume_gb?: number;
+  min_vcpus?: number;
+  min_memory_gb?: number;
+  setup?: string; // Run on the pod when requirements.txt changes (default: pip install -r requirements.txt)
+  name_prefix?: string;
+}
+
 interface RuntimeConfig {
   packageManager: PackageManager;
   pythonVersion?: string;
@@ -61,6 +78,9 @@ export interface ProjectConfig {
 
   // "docker": each iteration's claude runs in a container that mounts only the project (default: host)
   sandbox?: "docker" | "none";
+
+  // Where evals, holdout scores and jobs run: here (default), or on RunPod pods leased one command at a time
+  executor?: { type: "local" } | RunpodExecutorConfig;
 
   // Tooling
   runtime: RuntimeConfig;

@@ -75,6 +75,7 @@ import {
   recordBaselineRef,
 } from "./promotion.ts";
 import { type ReportEndReason, writeReport } from "./report.ts";
+import { stopIdlePods } from "./runpod/pods-command.ts";
 import {
   checkSandbox,
   commandWrapper,
@@ -571,6 +572,8 @@ export class RalphRunner {
       await this.syncConclusions().catch(() => {
         // best effort: a failed sync must not keep the run from ending
       });
+      // The run is over: no RunPod pod stays up waiting for a command that will not come
+      await this.stopFreePods();
       await removeWorktrees(this.config.projectPath, this.worktrees).catch(
         () => {
           // best effort: the next start cleans stale worktrees
@@ -847,6 +850,16 @@ export class RalphRunner {
       w,
     );
     this.config.onBudget?.(status);
+  }
+
+  /** Stop the project's RunPod pods that run no command (a job may still be finishing on one) */
+  private async stopFreePods(): Promise<void> {
+    const stopped = await stopIdlePods(this.config.projectPath);
+    if (stopped.length === 0) return;
+    this.config.onOutput?.({
+      type: "text",
+      content: `Stopped RunPod pods: ${stopped.join(", ")}`,
+    });
   }
 
   /** Write report.md; a failure is logged as report_failed and never stops the run from ending */

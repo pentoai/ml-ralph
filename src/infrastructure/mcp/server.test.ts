@@ -88,6 +88,7 @@ describe("MCP protocol", () => {
       "report",
       "jobs",
       "tail_job",
+      "pods",
     ]);
     const hint = tools.find((t) => t.name === "hint");
     expect(hint?.inputSchema.required).toEqual(["text"]);

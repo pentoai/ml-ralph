@@ -57,6 +57,22 @@ if (process.argv[2] === "job" && process.argv[3] === "start") {
   await exitWith(result);
 }
 
+// `remote-exec` runs one command on a RunPod pod; its stdout is the command's own (an eval reads its score from it)
+if (process.argv[2] === "remote-exec") {
+  const { runRemoteExecCommand } = await import(
+    "./infrastructure/ralph/runpod/exec.ts"
+  );
+  process.exit(await runRemoteExecCommand(process.argv.slice(3)));
+}
+
+// `pods` lists, stops or reaps the project's RunPod pods
+if (process.argv[2] === "pods") {
+  const { runPodsCommand } = await import(
+    "./infrastructure/ralph/runpod/pods-command.ts"
+  );
+  await exitWith(await runPodsCommand(process.argv.slice(3)));
+}
+
 // `bench` runs the self-benchmark suite (or compares two results files)
 if (process.argv[2] === "bench") {
   const { runBenchCommand } = await import("./infrastructure/bench/index.ts");
@@ -95,6 +111,7 @@ Watch:
   ml-ralph logs [-n N] [--follow] The agent's output
   ml-ralph report                 The last run report
   ml-ralph job list | stop <id> | tail <id>        Training jobs
+  ml-ralph pods [list|stop|reap]  RunPod pods of a project with executor.type "runpod" (reap: stop idle ones, for cron)
   ml-ralph tui [project-path]     Live view with the same actions (also: ml-ralph with no arguments)
 
 Track and submit:
