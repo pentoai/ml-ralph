@@ -12,6 +12,7 @@ import {
 } from "../../domain/validation/index.ts";
 import { BACKGROUND_RESULT_ENV } from "./background-env.ts";
 import { claimExperiment, experimentCapFor, readBudgetCaps } from "./budget.ts";
+import { CACHE_DIR_ENV, localCacheDir } from "./cache-dir.ts";
 import {
   describeEvalChanges,
   type EvalLock,
@@ -367,6 +368,7 @@ export async function runEvaluatorSeeds(
     const env = {
       ...inherited,
       [EVAL_DIR_ENV]: join(options.projectDir, EVAL_DIR),
+      [CACHE_DIR_ENV]: await localCacheDir(options.projectDir),
       ...options.extraEnv,
     };
     const scores: EvalSeedScore[] = [];

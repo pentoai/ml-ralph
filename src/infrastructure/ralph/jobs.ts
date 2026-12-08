@@ -11,6 +11,7 @@ import { constants as osConstants } from "node:os";
 import { dirname, join } from "node:path";
 import type { TrainingJob } from "../../domain/types/index.ts";
 import { readBudgetCaps, readRunId } from "./budget.ts";
+import { CACHE_DIR_ENV, localCacheDir } from "./cache-dir.ts";
 import {
   critiqueJob,
   findHypothesis,
@@ -349,7 +350,11 @@ export async function runJobCommand(
   const argv = cmd.length === 1 ? ["sh", "-c", cmd[0] as string] : cmd;
   const wrapped = executor.wrap?.(argv, { kind: "job", cwd });
   const [bin, ...binArgs] = wrapped?.argv ?? argv;
-  const child = spawn(bin as string, binArgs, { cwd, detached: true });
+  const child = spawn(bin as string, binArgs, {
+    cwd,
+    detached: true,
+    env: { ...process.env, [CACHE_DIR_ENV]: await localCacheDir(projectDir) },
+  });
 
   const exit = new Promise<number>((resolve) => {
     child.on("error", (error) => {

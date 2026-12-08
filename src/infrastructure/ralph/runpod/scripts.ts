@@ -8,6 +8,9 @@
 const MIRROR_ROOT = "/workspace/ml-ralph-mirror";
 const VENV = "/workspace/ml-ralph-venv";
 const EXEC_DIR = "/tmp/ml-ralph-exec";
+/** ML_RALPH_CACHE_DIR on a pod: on the volume, so it outlives a stop */
+const CACHE_DIR = "/workspace/ml-ralph-cache";
+const CACHE_ENV = "ML_RALPH_CACHE_DIR";
 
 /** The line ml-ralph-run prints on stderr after the command: how much of the pod it used */
 export const POD_USAGE_PREFIX = "[pod-usage] ";
@@ -29,6 +32,7 @@ shift
 mkdir -p ${EXEC_DIR}
 cd "$cwd" || { echo "ml-ralph-run: no directory $cwd on the pod" >&2; exit 127; }
 export PATH=${VENV}/bin:$PATH
+export ${CACHE_ENV}=${CACHE_DIR}; mkdir -p ${CACHE_DIR}
 for kv in "\${envs[@]}"; do export "$kv"; done
 cpu_us() { awk '/^usage_usec/ {print $2}' /sys/fs/cgroup/cpu.stat 2>/dev/null; }
 usage=${EXEC_DIR}/$token.usage; : > "$usage"

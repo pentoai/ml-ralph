@@ -28,7 +28,7 @@ ap.add_argument("--seed", type=int)
 a = ap.parse_args()
 ED = os.environ["ML_RALPH_EVAL_DIR"]
 with open(os.path.join(ED, "calls.jsonl"), "a") as f:
-    f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "script": os.path.abspath(__file__)}) + "\\n")
+    f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "script": os.path.abspath(__file__), "cache": os.environ.get("ML_RALPH_CACHE_DIR")}) + "\\n")
 mode = open(a.candidate).read().strip()
 if mode == "ok":
     print("training noise")
@@ -100,7 +100,13 @@ const calls = async () => {
     .trim()
     .split("\n")
     .map(
-      (l) => JSON.parse(l) as { argv: string[]; cwd: string; script: string },
+      (l) =>
+        JSON.parse(l) as {
+          argv: string[];
+          cwd: string;
+          script: string;
+          cache: string | null;
+        },
     );
 };
 
@@ -142,6 +148,8 @@ describe("success", () => {
     expect(result.code).toBe(0);
     const [first] = await calls();
     expect(first?.cwd).toEndWith(".ml-ralph/snapshots/bg-9");
+    // The cache outlives the snapshot: it is the project's
+    expect(first?.cache).toBe(join(dir, ".ml-ralph/cache"));
     expect(first?.argv).toContain(join(first?.cwd ?? "", "cand.txt"));
     // Recorded as the candidate's own path, and the snapshot is gone
     expect(result.metrics?.candidate).toBe("cand.txt");

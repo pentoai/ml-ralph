@@ -697,7 +697,9 @@ ML experiments can take hours. Never sit in your session waiting for one: no \`s
 
 A background eval scores the commit you submitted, from a snapshot, so later edits and commits do not change it. Untracked files (data, cached artifacts) are linked into the snapshot as they are when it starts.
 
-**Make experiments fast before making many.** On a RunPod project every eval seed and job ends with a line like \`seed 0 time: 12.5 min on the pod; GPU busy 23% on average (max 98%), GPU memory peak 6.1 of 48.0 GB; CPUs busy 7.5 of 16\` (also in \`metrics.json\` under \`scores[].pod\`). Low GPU use means the time goes to CPU work: move it to the GPU, cache what does not change between experiments (out-of-fold predictions of fixed base models, encoded features) in an untracked directory with a \`${JOB_COMMAND} --background\` job, and reuse it, instead of recomputing it in every seed and fold.
+**Make experiments fast before making many.** On a RunPod project every eval seed and job ends with a line like \`seed 0 time: 12.5 min on the pod; GPU busy 23% on average (max 98%), GPU memory peak 6.1 of 48.0 GB; CPUs busy 7.5 of 16\` (also in \`metrics.json\` under \`scores[].pod\`). Low GPU use means the time goes to CPU work: move it to the GPU, or stop recomputing what does not change between experiments.
+
+**Cache what does not change.** Evals and jobs get \`ML_RALPH_CACHE_DIR\`, a directory that persists between them on the same machine (on a RunPod pod: on that pod's volume, never synced back and not shared between pods; locally: \`.ml-ralph/cache\`). A candidate that blends a new model with fixed base models should store each base model's predictions there, keyed by a hash of everything they depend on (the training and test row ids or a hash of the fold's train/test files, the seed, the model's code and parameters), and load them when the key matches, so only the new model trains in each fold. Never key on anything that lets a fold see its own labels. Do not write caches inside the project on a pod: the next sync deletes them.
 
 ## Training Jobs (MANDATORY)
 

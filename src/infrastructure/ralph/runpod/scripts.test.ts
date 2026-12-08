@@ -68,10 +68,9 @@ test.skipIf(!Bun.which("setsid"))(
   "ml-ralph-run runs the command in its cwd with the env, records then clears its pid, and keeps the exit code",
   async () => {
     const boot = bootstrapScript(7, "/p");
-    const body = installed(boot, "ml-ralph-run").replaceAll(
-      "/tmp/ml-ralph-exec",
-      "$EXEC",
-    );
+    const body = installed(boot, "ml-ralph-run")
+      .replaceAll("/tmp/ml-ralph-exec", "$EXEC")
+      .replaceAll("/workspace/ml-ralph-cache", "$EXEC/cache");
     const dir = (await import("node:os")).tmpdir();
     const exec = `${dir}/rp-run-${Date.now()}`;
     const r = Bun.spawnSync(
@@ -86,7 +85,7 @@ test.skipIf(!Bun.which("setsid"))(
         "--",
         "sh",
         "-c",
-        'echo "$GREETING from $(pwd)"; ls "$EXEC"; exit 4',
+        'echo "$GREETING from $(pwd) cache $ML_RALPH_CACHE_DIR"; ls "$EXEC"; exit 4',
       ],
       { env: { ...process.env, EXEC: exec }, stdout: "pipe", stderr: "pipe" },
     );
@@ -99,6 +98,7 @@ test.skipIf(!Bun.which("setsid"))(
     expect(out).toContain("hi there from");
     expect(out).toContain("tok.pid");
     const { readdirSync } = await import("node:fs");
-    expect(readdirSync(exec)).toEqual(["last-active"]);
+    expect(out).toContain(`cache ${exec}/cache`);
+    expect(readdirSync(exec).sort()).toEqual(["cache", "last-active"]);
   },
 );
