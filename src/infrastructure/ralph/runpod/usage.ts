@@ -60,11 +60,11 @@ export function splitPodUsage(text: string): {
 
 const gb = (mib: number) => (mib / 1024).toFixed(1);
 
-/** "12.5 min on the pod; GPU busy 23% on average (max 98%), GPU memory peak 6.1 of 48.0 GB; CPU load 7.5 of 16 vCPUs" */
+/** "12.5 min on the pod; GPU busy 23% on average (max 98%), GPU memory peak 6.1 of 48.0 GB; CPUs busy 7.5 of 16" */
 export function describePodUsage(u: PodUsage): string {
   const gpu =
     u.gpu_mem_total_mib > 0
       ? `GPU busy ${Math.round(u.gpu_util_mean)}% on average (max ${u.gpu_util_max}%), GPU memory peak ${gb(u.gpu_mem_peak_mib)} of ${gb(u.gpu_mem_total_mib)} GB`
       : "no GPU reading";
-  return `${(u.wall_s / 60).toFixed(1)} min on the pod; ${gpu}; CPU load ${u.cpu_load_mean.toFixed(1)} of ${u.vcpus} vCPUs`;
+  return `${(u.wall_s / 60).toFixed(1)} min on the pod; ${gpu}; CPUs busy ${u.cpu_load_mean.toFixed(1)} of ${u.vcpus}`;
 }

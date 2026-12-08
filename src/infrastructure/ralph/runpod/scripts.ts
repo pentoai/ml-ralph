@@ -15,9 +15,11 @@ export const POD_USAGE_PREFIX = "[pod-usage] ";
 /**
  * ml-ralph-run <token> <cwd> [KEY=VALUE...] -- <command...>
  *
- * Samples the GPU (nvidia-smi) and the load average every 5 seconds while the
- * command runs, then prints one POD_USAGE_PREFIX line of JSON on stderr, so
- * an agent sees whether its code kept the GPU busy.
+ * Samples the GPU (nvidia-smi) every 5 seconds while the command runs and
+ * reads the container's CPU time (cgroup v2) before and after, then prints
+ * one POD_USAGE_PREFIX line of JSON on stderr, so an agent sees whether its
+ * code kept the GPU and the CPUs it pays for busy. Without the cgroup files
+ * the CPU figures fall back to the load average and nproc.
  */
 const RUN = `#!/bin/bash
 token=$1; cwd=$2; shift 2
@@ -28,8 +30,9 @@ mkdir -p ${EXEC_DIR}
 cd "$cwd" || { echo "ml-ralph-run: no directory $cwd on the pod" >&2; exit 127; }
 export PATH=${VENV}/bin:$PATH
 for kv in "\${envs[@]}"; do export "$kv"; done
+cpu_us() { awk '/^usage_usec/ {print $2}' /sys/fs/cgroup/cpu.stat 2>/dev/null; }
 usage=${EXEC_DIR}/$token.usage; : > "$usage"
-start=$(date +%s)
+start=$(date +%s); cpu0=$(cpu_us)
 setsid "$@" < /dev/null &
 child=$!
 echo $child > ${EXEC_DIR}/$token.pid
@@ -42,10 +45,14 @@ trap 'kill -TERM -- -$child 2>/dev/null' TERM INT HUP
 wait $child; code=$?
 while kill -0 $child 2>/dev/null; do wait $child; code=$?; done
 kill $sampler 2>/dev/null
-awk -F, -v wall=$(( $(date +%s) - start )) -v cpus="$(nproc)" '
+cpus=$(awk '$1 != "max" && $2 > 0 { printf "%.1f", $1 / $2 }' /sys/fs/cgroup/cpu.max 2>/dev/null)
+awk -F, -v wall=$(( $(date +%s) - start )) -v c0="$cpu0" -v c1="$(cpu_us)" -v cpus="\${cpus:-$(nproc)}" '
   $1 ~ /^[0-9.]+$/ { g++; u += $1; if ($1 > um) um = $1; if ($2 > mp) mp = $2; mt = $3 }
   $4 ~ /^[0-9.]+$/ { c++; l += $4 }
-  END { printf "${POD_USAGE_PREFIX}{\\"wall_s\\":%d,\\"gpu_util_mean\\":%.1f,\\"gpu_util_max\\":%d,\\"gpu_mem_peak_mib\\":%d,\\"gpu_mem_total_mib\\":%d,\\"cpu_load_mean\\":%.1f,\\"vcpus\\":%d}\\n", wall, g ? u / g : 0, um, mp, mt, c ? l / c : 0, cpus }
+  END {
+    busy = (c0 != "" && c1 != "" && wall > 0) ? (c1 - c0) / 1e6 / wall : (c ? l / c : 0)
+    printf "${POD_USAGE_PREFIX}{\\"wall_s\\":%d,\\"gpu_util_mean\\":%.1f,\\"gpu_util_max\\":%d,\\"gpu_mem_peak_mib\\":%d,\\"gpu_mem_total_mib\\":%d,\\"cpu_load_mean\\":%.1f,\\"vcpus\\":%.1f}\\n", wall, g ? u / g : 0, um, mp, mt, busy, cpus
+  }
 ' "$usage" >&2
 rm -f "$usage" ${EXEC_DIR}/$token.pid; touch ${EXEC_DIR}/last-active
 exit $code

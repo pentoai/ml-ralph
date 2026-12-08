@@ -209,7 +209,7 @@ describe("success", () => {
       vcpus: 8,
     });
     expect(result.stdout).toContain(
-      "seed 0 time: 2.0 min on the pod; GPU busy 12% on average (max 40%), GPU memory peak 2.0 of 48.0 GB; CPU load 3.5 of 8 vCPUs",
+      "seed 0 time: 2.0 min on the pod; GPU busy 12% on average (max 40%), GPU memory peak 2.0 of 48.0 GB; CPUs busy 3.5 of 8",
     );
     const local = await runEvalCommand([await candidate("ok")], { cwd: dir });
     expect(local.stdout).toMatch(/seed 2 time: \d+\.\d min\n/);

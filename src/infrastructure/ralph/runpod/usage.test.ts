@@ -35,7 +35,7 @@ test("describePodUsage says how busy the GPU and the CPUs were", () => {
   const [u] = splitPodUsage(line).usage;
   if (!u) throw new Error("no usage");
   expect(describePodUsage(u)).toBe(
-    "12.5 min on the pod; GPU busy 23% on average (max 98%), GPU memory peak 6.1 of 48.0 GB; CPU load 7.5 of 16 vCPUs",
+    "12.5 min on the pod; GPU busy 23% on average (max 98%), GPU memory peak 6.1 of 48.0 GB; CPUs busy 7.5 of 16",
   );
   expect(describePodUsage({ ...u, gpu_mem_total_mib: 0 })).toContain(
     "no GPU reading",
