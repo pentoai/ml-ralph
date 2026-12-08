@@ -77,6 +77,7 @@ import {
   parseCandidateComplete,
   recordBaselineRef,
 } from "./promotion.ts";
+import { takeIgnoredLegacyRecords } from "./records.ts";
 import { type ReportEndReason, writeReport } from "./report.ts";
 import { stopIdlePods } from "./runpod/pods-command.ts";
 import {
@@ -492,10 +493,7 @@ export class RalphRunner {
 
         if (!baselineRecorded) {
           baselineRecorded = true;
-          await recordBaselineRef(
-            this.config.projectPath,
-            this.config.promotionDeps?.gitHead,
-          );
+          await this.recordRunBaseline();
         }
 
         // Workers whose experiments run in the background sit this round out; with none ready, nothing runs until one is
@@ -1037,6 +1035,22 @@ export class RalphRunner {
   }
 
   /** A cap was reached: log it and end the run. The claude session, if still alive, is already killed */
+  /**
+   * At the first iteration: name any promotion records left in the project
+   * from before the records store (ignored, never migrated: the agent could
+   * have forged them), then record the baseline commit in the store once.
+   */
+  private async recordRunBaseline(): Promise<void> {
+    const ignored = await takeIgnoredLegacyRecords(this.config.projectPath);
+    if (ignored.length > 0) {
+      await this.appendLogEvent({ type: "records_ignored", files: ignored });
+    }
+    await recordBaselineRef(
+      this.config.projectPath,
+      this.config.promotionDeps?.gitHead,
+    );
+  }
+
   private async endForBudget(cap: BudgetExhaustion): Promise<void> {
     // The usage that reached the cap stays in the event; stopping jobs only ends accrual
     if (cap === "gpu_hours") await this.stopAllJobs();

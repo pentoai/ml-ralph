@@ -23,10 +23,6 @@ your-ml-project/
 │   ├── progress.jsonl            # Iteration log (append-only)
 │   ├── learnings.jsonl           # Accumulated learnings (append-only)
 │   ├── research.jsonl            # Research items (append-only)
-│   ├── incumbent.json            # Runner-written pointer to the current best candidate
-│   ├── baseline.json             # Runner-written commit the run started from
-│   ├── evals/
-│   │   └── <eval_id>/metrics.json    # Runner-written scores from `ml-ralph eval`
 │   ├── eval/
 │   │   ├── evaluate.py           # Eval script (drafted in SETUP, locked on PRD approval)
 │   │   ├── contract.json         # Eval contract (see DATA_MODELS.md)
@@ -99,9 +95,9 @@ Only with `--workers 2`, and only while a run is going. Each is a git worktree o
 
 The runner's copy of the lock, outside the project and keyed by a hash of the project's real path (`$XDG_CONFIG_HOME` is honoured). It holds `project_path`, `locked_at` and the two hashes, and is what the gate and the tamper check trust. `ml-ralph init --force` does not touch it; `ml-ralph unlock` removes it; `ml-ralph rekey <old-path>` moves it after the project directory moved. See the lock store in `ARCHITECTURE.md`.
 
-### `.ml-ralph/incumbent.json` and `.ml-ralph/baseline.json`
+### `~/.config/ml-ralph/records/<id>/`: `incumbent.json`, `baseline.json`, `evals/`
 
-Written by the runner only, never by the agent; see the promotion gate in [ARCHITECTURE.md](./ARCHITECTURE.md#promotion-gate-infrastructureralphpromotionts).
+Written by the runner only, outside the project and keyed like the lock store (layout and key in [DATA_MODELS.md](./DATA_MODELS.md#runner-records)); see the promotion gate in [ARCHITECTURE.md](./ARCHITECTURE.md#promotion-gate-infrastructureralphpromotionts). Copies of these files under `.ml-ralph/` (where they lived before) are ignored.
 
 ```json
 {

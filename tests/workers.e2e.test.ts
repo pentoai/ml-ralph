@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { lockEvalContract } from "../src/infrastructure/ralph/eval-lock.ts";
 import { runGit } from "../src/infrastructure/ralph/git.ts";
 import type { PromotionDeps } from "../src/infrastructure/ralph/promotion.ts";
+import { incumbentFile } from "../src/infrastructure/ralph/records.ts";
 import {
   RalphRunner,
   type RunCompleteReason,
@@ -347,7 +348,7 @@ describe("--workers 2", () => {
       await git(dir, "rev-parse", `ralph/${runId}-worker-2`),
     );
     const incumbent = JSON.parse(
-      await readFile(join(dir, ".ml-ralph/incumbent.json"), "utf8"),
+      await readFile(await incumbentFile(dir), "utf8"),
     );
     expect(incumbent.ref).toBe(await git(dir, "rev-parse", "ralph/best"));
   });

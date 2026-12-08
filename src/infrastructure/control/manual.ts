@@ -183,8 +183,9 @@ tuning against them. \`snapshot\` and \`submit\` are refused inside its session.
 
 ## Rules
 
-- Do not edit \`.ml-ralph/eval/\`, \`log.jsonl\`, \`evals/\`, \`incumbent.json\`
-  or \`conclusions.md\` once a run has started.
+- Do not edit \`.ml-ralph/eval/\`, \`log.jsonl\` or \`conclusions.md\` once a run
+  has started. The incumbent, baseline and eval scores live in the runner's
+  records under ~/.config/ml-ralph/records/; never edit those either.
 - Do not read, move or mention the holdout data.
 - Do not edit the research agent's code while a run is active.
 - Control commands (start, stop, approve, holdout, hint, snapshot, submit) are

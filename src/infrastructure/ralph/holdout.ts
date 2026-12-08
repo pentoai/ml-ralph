@@ -12,11 +12,7 @@ import {
   readLockedEval,
   runEvaluatorSeeds,
 } from "./eval-command.ts";
-import {
-  EVALS_DIR,
-  type EvalMetricsOk,
-  readEvalMetrics,
-} from "./eval-metrics.ts";
+import { type EvalMetricsOk, readEvalMetrics } from "./eval-metrics.ts";
 import { holdoutConfigFile, readHoldoutPath } from "./holdout-config.ts";
 import {
   appendValidatedEvent,
@@ -203,7 +199,7 @@ export async function scoreHoldout(
   if (!metrics) {
     return {
       ok: false,
-      error: `No valid metrics.json for eval ${JSON.stringify(evalId)} under ${EVALS_DIR}/.`,
+      error: `No valid metrics.json for eval ${JSON.stringify(evalId)} in the runner's records.`,
     };
   }
   if (metrics.status !== "ok") {

@@ -15,10 +15,8 @@ import {
 } from "./eval-lock.ts";
 import { runLogCommand } from "./log-command.ts";
 import {
-  BASELINE_PATH,
   decideOnScore,
   defaultGitHead,
-  INCUMBENT_PATH,
   type Incumbent,
   judgeCandidate,
   type PromotionDeps,
@@ -26,6 +24,7 @@ import {
   readIncumbent,
   recordBaselineRef,
 } from "./promotion.ts";
+import { baselineFile, evalsDir, incumbentFile } from "./records.ts";
 import { RalphRunner, type RunCompleteReason } from "./runner.ts";
 import { RALPH_MD } from "./templates.ts";
 import type { VerifyCandidateOptions } from "./verifier.ts";
@@ -46,6 +45,9 @@ const HEAD_REF = "c".repeat(40);
 const LONG_AGO = "2000-01-01T00:00:00.000Z";
 
 let dir: string;
+let baselinePath: string;
+let incumbentPath: string;
+let evalsRoot: string;
 let lockFiles: EvalLock["files"];
 let verifierCalls: VerifyCandidateOptions[];
 let verifierAnswer: "approve" | "reject" | "throw";
@@ -103,6 +105,7 @@ async function writeEval(
     hashes: EvalLock["files"];
     logEvent: boolean;
     reason: string;
+    worker: number;
   }> = {},
 ): Promise<string> {
   const id = overrides.id ?? `eval-test-${++evalCounter}`;
@@ -128,24 +131,21 @@ async function writeEval(
           std,
         }
       : { ...base, status, reason: overrides.reason ?? "seed 0: crashed" };
-  await mkdir(join(dir, ".ml-ralph/evals", id), { recursive: true });
-  await Bun.write(
-    join(dir, ".ml-ralph/evals", id, "metrics.json"),
-    JSON.stringify(metrics),
-  );
+  await Bun.write(join(evalsRoot, id, "metrics.json"), JSON.stringify(metrics));
   if (overrides.logEvent !== false) {
-    await appendLog(
-      {
-        type: "eval",
-        eval_id: id,
-        status,
-        candidate: base.candidate,
-        ...(status === "ok"
-          ? { mean, std }
-          : { reason: overrides.reason ?? "seed 0: crashed" }),
-      },
-      overrides.ts,
-    );
+    const event = {
+      ts: overrides.ts ?? new Date().toISOString(),
+      type: "eval",
+      ...(overrides.worker ? { worker: overrides.worker } : {}),
+      eval_id: id,
+      status,
+      candidate: base.candidate,
+      ...(status === "ok"
+        ? { mean, std }
+        : { reason: overrides.reason ?? "seed 0: crashed" }),
+    };
+    await Bun.write(join(evalsRoot, id, "event.json"), JSON.stringify(event));
+    await appendLog(event);
   }
   return id;
 }
@@ -181,10 +181,13 @@ async function promotionEvents() {
     .filter((e) => e.type === "promotion");
 }
 
-const incumbentFile = () => Bun.file(join(dir, INCUMBENT_PATH));
+const storedIncumbent = () => Bun.file(incumbentPath);
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "ml-ralph-promotion-"));
+  baselinePath = await baselineFile(dir);
+  incumbentPath = await incumbentFile(dir);
+  evalsRoot = await evalsDir(dir);
   await mkdir(join(dir, ".ml-ralph/eval"), { recursive: true });
   await Bun.write(join(dir, ".ml-ralph/RALPH.md"), "# ralph");
   await Bun.write(
@@ -201,7 +204,7 @@ beforeEach(async () => {
   if (!lock) throw new Error("expected an eval lock");
   lockFiles = lock.files;
   await Bun.write(
-    join(dir, BASELINE_PATH),
+    baselinePath,
     JSON.stringify({ ref: BASE_REF, recorded_at: LONG_AGO }),
   );
   await Bun.write(join(dir, ".ml-ralph/log.jsonl"), "");
@@ -243,16 +246,7 @@ describe("judgeCandidate with workers", () => {
       kill_criterion: "k",
     });
     const id = `eval-w1-${++evalCounter}`;
-    await writeEval({ id, mean: 0.85, logEvent: false });
-    await appendLog({
-      type: "eval",
-      worker: 1,
-      eval_id: id,
-      status: "ok",
-      candidate: "submissions/h001.csv",
-      mean: 0.85,
-      std: 0.01,
-    });
+    await writeEval({ id, mean: 0.85, worker: 1 });
 
     const stolen = await judgeAs(2, id);
     expect(stolen.verdict).toBe("rejected");
@@ -281,16 +275,7 @@ describe("judgeCandidate with workers", () => {
     await hypothesis(1, "worker one rubric");
     await hypothesis(2, "worker two rubric");
     const id = `eval-w2-${++evalCounter}`;
-    await writeEval({ id, mean: 0.85, logEvent: false });
-    await appendLog({
-      type: "eval",
-      worker: 2,
-      eval_id: id,
-      status: "ok",
-      candidate: "submissions/h001.csv",
-      mean: 0.85,
-      std: 0.01,
-    });
+    await writeEval({ id, mean: 0.85, worker: 2 });
     const seen: string[] = [];
     const decision = await judgeCandidate(
       {
@@ -430,7 +415,7 @@ describe("judgeCandidate", () => {
   test("rejects a candidate whose eval scored a different commit than HEAD", async () => {
     await logHypothesis();
     const id = await writeEval();
-    const file = join(dir, ".ml-ralph/evals", id, "metrics.json");
+    const file = join(evalsRoot, id, "metrics.json");
     const m = await Bun.file(file).json();
     await Bun.write(file, JSON.stringify({ ...m, sha: "a".repeat(40) }));
 
@@ -444,7 +429,7 @@ describe("judgeCandidate", () => {
   test("a background eval of a commit HEAD has since built on promotes that commit", async () => {
     await logHypothesis();
     const id = await writeEval();
-    const file = join(dir, ".ml-ralph/evals", id, "metrics.json");
+    const file = join(evalsRoot, id, "metrics.json");
     const m = await Bun.file(file).json();
     const scored = "a".repeat(40);
     await Bun.write(file, JSON.stringify({ ...m, sha: scored }));
@@ -525,7 +510,7 @@ describe("judgeCandidate", () => {
       incumbent_eval_id: first,
       reference_mean: 0.85,
     });
-    expect(await incumbentFile().json()).toMatchObject({ eval_id: second });
+    expect(await storedIncumbent().json()).toMatchObject({ eval_id: second });
   });
 
   test("rejects a score within seed noise of the incumbent, without calling the verifier", async () => {
@@ -540,7 +525,7 @@ describe("judgeCandidate", () => {
     expect(decision.verdict).toBe("rejected");
     expect(decision.reason).toContain("seed noise");
     expect(verifierCalls).toHaveLength(0);
-    expect(await incumbentFile().json()).toMatchObject({ eval_id: first });
+    expect(await storedIncumbent().json()).toMatchObject({ eval_id: first });
     const events = await promotionEvents();
     expect(events.at(-1)).toMatchObject({
       verdict: "rejected",
@@ -555,7 +540,7 @@ describe("judgeCandidate", () => {
     const id = await writeEval({ mean: 0.8, std: 0 });
     const decision = await judge(id);
     expect(decision.verdict).toBe("rejected");
-    expect(await incumbentFile().exists()).toBe(false);
+    expect(await storedIncumbent().exists()).toBe(false);
     expect(verifierCalls).toHaveLength(0);
   });
 
@@ -589,7 +574,7 @@ describe("judgeCandidate", () => {
       "Verifier verdict: reject - test labels used in training",
     );
     expect(decision.feedback).not.toContain("leakage");
-    expect(await incumbentFile().exists()).toBe(false);
+    expect(await storedIncumbent().exists()).toBe(false);
     const [event] = await promotionEvents();
     expect(event).toMatchObject({
       verdict: "rejected",
@@ -608,7 +593,7 @@ describe("judgeCandidate", () => {
     expect(decision.verdict).toBe("rejected");
     expect(decision.reason).toContain("seed 1: timed out");
     expect(verifierCalls).toHaveLength(0);
-    expect(await incumbentFile().exists()).toBe(false);
+    expect(await storedIncumbent().exists()).toBe(false);
   });
 
   test("a verifier that throws rejects instead of crashing the run", async () => {
@@ -618,7 +603,7 @@ describe("judgeCandidate", () => {
     const decision = await judge(id);
     expect(decision.verdict).toBe("rejected");
     expect(decision.reason).toContain("claude exploded");
-    expect(await incumbentFile().exists()).toBe(false);
+    expect(await storedIncumbent().exists()).toBe(false);
   });
 
   test("rejects a tag with no eval_id", async () => {
@@ -708,7 +693,7 @@ describe("judgeCandidate", () => {
 
   test("rejects when no baseline commit was recorded and there is no incumbent", async () => {
     await logHypothesis();
-    await rm(join(dir, BASELINE_PATH));
+    await rm(baselinePath);
     const id = await writeEval({ mean: 0.9 });
     const decision = await judge(id);
     expect(decision.verdict).toBe("rejected");
@@ -739,7 +724,7 @@ describe("judgeCandidate", () => {
 
   test("an unreadable incumbent.json rejects instead of falling back to the baseline", async () => {
     await logHypothesis();
-    await Bun.write(join(dir, INCUMBENT_PATH), "{not json");
+    await Bun.write(incumbentPath, "{not json");
     const id = await writeEval({ mean: 0.99 });
     const decision = await judge(id);
     expect(decision.verdict).toBe("rejected");
@@ -755,7 +740,7 @@ describe("judgeCandidate", () => {
       verifier_id: "v-0",
       promoted_at: LONG_AGO,
     };
-    await Bun.write(join(dir, INCUMBENT_PATH), JSON.stringify(incumbent));
+    await Bun.write(incumbentPath, JSON.stringify(incumbent));
     const id = await writeEval({ mean: 0.99 });
     expect((await judge(id)).verdict).toBe("rejected");
   });
@@ -770,7 +755,7 @@ describe("judgeCandidate", () => {
       },
     });
     await Bun.write(
-      join(dir, INCUMBENT_PATH),
+      incumbentPath,
       JSON.stringify({
         eval_id: stale,
         candidate: "x",
@@ -874,7 +859,7 @@ describe("RalphRunner promotion", () => {
 
     const [event] = await promotionEvents();
     expect(event).toMatchObject({ verdict: "promoted" });
-    expect(await incumbentFile().exists()).toBe(true);
+    expect(await storedIncumbent().exists()).toBe(true);
     expect(runner.prompts[1]).toContain("Runner decision on");
     expect(runner.prompts[1]).toContain("promoted");
     expect(runner.prompts[1]).not.toContain("leakage");
@@ -898,7 +883,7 @@ describe("RalphRunner promotion", () => {
       "rejected - Verifier verdict: reject - test labels used in training",
     );
     expect(feedback).not.toContain("protocol_change");
-    expect(await incumbentFile().exists()).toBe(false);
+    expect(await storedIncumbent().exists()).toBe(false);
   });
 
   const candidateIteration = (maxIterations: number) =>
@@ -967,10 +952,10 @@ describe("RalphRunner promotion", () => {
   });
 
   test("records the baseline commit once, from the first iteration", async () => {
-    await rm(join(dir, BASELINE_PATH));
+    await rm(baselinePath);
     const { runner } = run(2, async () => "");
     await runner.start();
-    expect(await Bun.file(join(dir, BASELINE_PATH)).json()).toMatchObject({
+    expect(await Bun.file(baselinePath).json()).toMatchObject({
       ref: HEAD_REF,
     });
   });
@@ -1030,7 +1015,7 @@ describe("git helpers", () => {
   });
 
   test("recordBaselineRef writes once and never overwrites", async () => {
-    await rm(join(dir, BASELINE_PATH));
+    await rm(baselinePath);
     await recordBaselineRef(dir, async () => ({
       ok: true,
       ref: "a".repeat(40),
@@ -1039,14 +1024,14 @@ describe("git helpers", () => {
       ok: true,
       ref: "f".repeat(40),
     }));
-    expect(await Bun.file(join(dir, BASELINE_PATH)).json()).toMatchObject({
+    expect(await Bun.file(baselinePath).json()).toMatchObject({
       ref: "a".repeat(40),
     });
   });
 
   test("recordBaselineRef writes nothing when git has no commit", async () => {
-    await rm(join(dir, BASELINE_PATH));
+    await rm(baselinePath);
     await recordBaselineRef(dir, async () => ({ ok: false, error: "no git" }));
-    expect(await Bun.file(join(dir, BASELINE_PATH)).exists()).toBe(false);
+    expect(await Bun.file(baselinePath).exists()).toBe(false);
   });
 });

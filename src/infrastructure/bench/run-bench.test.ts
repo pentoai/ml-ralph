@@ -12,6 +12,7 @@ import { validateBenchSuite } from "../../domain/validation/index.ts";
 import { runGit } from "../ralph/git.ts";
 import { checkEvalGate, runEvalCommand } from "../ralph/index.ts";
 import { appendValidatedEvent } from "../ralph/log-command.ts";
+import { incumbentFile } from "../ralph/records.ts";
 import { checkClaudeAuth } from "./auth.ts";
 import { runBenchCommand } from "./command.ts";
 import { formatComparison } from "./compare.ts";
@@ -43,8 +44,8 @@ const promotingRunner: FakeRunner = (config) => ({
     const sha = (await runGit(dir, ["rev-parse", "HEAD"])).out.trim();
     const run = await runEvalCommand(["solution.py"], { cwd: dir });
     const evalId = run.metrics?.eval_id as string;
-    await writeFile(
-      join(dir, ".ml-ralph/incumbent.json"),
+    await Bun.write(
+      await incumbentFile(dir),
       JSON.stringify({
         eval_id: evalId,
         candidate: "solution.py",

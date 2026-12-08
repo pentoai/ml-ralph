@@ -104,13 +104,20 @@ function workerTag(event: Record<string, unknown>): { worker: number } | null {
   return Number.isInteger(n) && n > 0 ? { worker: n } : null;
 }
 
+/** The event as appended: ts and the worker tag added unless it already has them */
+export function stampEvent<T extends Record<string, unknown>>(
+  event: T,
+): T & { ts: string } {
+  return { ts: new Date().toISOString(), ...workerTag(event), ...event };
+}
+
 /** Append one event, stamped with ts, to .ml-ralph/log.jsonl without rewriting the file */
 export async function appendLogLine(
   projectDir: string,
   event: Record<string, unknown>,
 ): Promise<void> {
   const logPath = join(projectDir, ".ml-ralph", "log.jsonl");
-  const line = `${JSON.stringify({ ts: new Date().toISOString(), ...workerTag(event), ...event })}\n`;
+  const line = `${JSON.stringify(stampEvent(event))}\n`;
   const file = Bun.file(logPath);
   // Start on a fresh line if an earlier writer left the log unterminated
   const needsNewline =

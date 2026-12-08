@@ -8,7 +8,7 @@ import {
   MAX_CONCLUSIONS_WORDS,
 } from "./conclusions.ts";
 import { lockEvalContract } from "./eval-lock.ts";
-import { BASELINE_PATH } from "./promotion.ts";
+import { baselineFile } from "./records.ts";
 import { RalphRunner } from "./runner.ts";
 
 describe("checkConclusions", () => {
@@ -107,7 +107,7 @@ describe("runner conclusions", () => {
     await Bun.write(join(dir, ".ml-ralph/eval/evaluate.py"), "print('x')\n");
     await lockEvalContract(dir);
     await Bun.write(
-      join(dir, BASELINE_PATH),
+      await baselineFile(dir),
       JSON.stringify({ ref: "b".repeat(40), recorded_at: "2000-01-01" }),
     );
     await Bun.write(logPath(), "");

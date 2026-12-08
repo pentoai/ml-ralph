@@ -4,7 +4,7 @@
  *
  * A worktree holds a worker's code. Its `.ml-ralph/` is a real directory of
  * symlinks to the project's state (so the agent's file tools see the same
- * RALPH.md, kanban and evals), except `conclusions.md`, which is the worker's
+ * RALPH.md and kanban), except `conclusions.md`, which is the worker's
  * own. `.ml-ralph/worker.json` tells the CLI tools run there which project
  * they belong to. The runner merges the workers' conclusions at iteration
  * boundaries (see mergeConclusions).
@@ -30,7 +30,7 @@ const WORKTREES_DIR = ".ml-ralph/worktrees";
 
 const CONCLUSIONS = "conclusions.md";
 /** State directories the agent or its tools write into */
-const SHARED_DIRS = ["evals", "budget", "runs"];
+const SHARED_DIRS = ["budget", "runs"];
 
 /** Parse a `--workers` value: 1 (the default) or 2; anything else is refused with the reason */
 export function parseWorkers(
