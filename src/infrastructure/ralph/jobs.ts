@@ -288,10 +288,17 @@ export async function runJobCommand(
 
   const caps = await readBudgetCaps(projectDir);
   if (!caps.ok) return fail(caps.error);
+  // No sandbox: the project's executor decides where the job runs (here, or on a RunPod pod)
+  const executor = options.wrap
+    ? { ok: true as const, wrap: options.wrap }
+    : await executorWrapper(projectDir);
+  if (!executor.ok) return fail(executor.error);
+  // A RunPod lease counts its own GPU-hours; --gpus only matters for local jobs
+  const remote = !options.wrap && executor.wrap !== undefined;
   const gpuCap = caps.caps.max_gpu_hours;
   const runId = await readRunId(projectDir);
   if (gpuCap !== undefined) {
-    if (gpus === undefined) {
+    if (gpus === undefined && !remote) {
       return fail(
         `config.json sets max_gpu_hours (${gpuCap}), so job start needs --gpus <n> (how many GPUs the job uses; 0 for none).`,
       );
@@ -339,11 +346,6 @@ export async function runJobCommand(
   await mkdir(dirname(logPath), { recursive: true });
   const log = createWriteStream(logPath, { flags: "a" });
 
-  // No sandbox: the project's executor decides where the job runs (here, or on a RunPod pod)
-  const executor = options.wrap
-    ? { ok: true as const, wrap: options.wrap }
-    : await executorWrapper(projectDir);
-  if (!executor.ok) return fail(executor.error);
   const argv = cmd.length === 1 ? ["sh", "-c", cmd[0] as string] : cmd;
   const wrapped = executor.wrap?.(argv, { kind: "job", cwd });
   const [bin, ...binArgs] = wrapped?.argv ?? argv;
@@ -375,7 +377,7 @@ export async function runJobCommand(
   const pid = child.pid;
   const startedAt = Date.now();
   const ledger =
-    gpus !== undefined && gpus > 0
+    gpus !== undefined && gpus > 0 && !remote
       ? {
           job_id: id,
           run_id: runId ?? "",
