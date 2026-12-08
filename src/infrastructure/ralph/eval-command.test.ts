@@ -10,14 +10,16 @@ import { BACKGROUND_RESULT_ENV } from "./background-env.ts";
 import { runEvalCommand, runSeed } from "./eval-command.ts";
 import { lockEvalContract } from "./eval-lock.ts";
 import {
-  EVALS_DIR,
   type EvalMetricsFailed,
   type EvalMetricsOk,
   readEvalMetrics,
+  readEvalRecord,
 } from "./eval-metrics.ts";
 import { runGit } from "./git.ts";
 import { clearStoredLock } from "./lock-store.ts";
+import { evalsDir } from "./records.ts";
 import { REMOTE_START_LINE } from "./runpod/usage.ts";
+import type { EvalEvent } from "./templates.ts";
 
 /** The candidate file's content picks the behaviour; every call is recorded in calls.jsonl */
 const FAKE_EVALUATE = `import argparse, json, os, subprocess, sys, time
@@ -128,7 +130,9 @@ const logEvents = async () => {
 };
 
 const evalDirs = () =>
-  readdir(join(dir, EVALS_DIR)).catch(() => [] as string[]);
+  evalsDir(dir)
+    .then((d) => readdir(d))
+    .catch(() => [] as string[]);
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "ml-ralph-eval-"));
@@ -195,7 +199,7 @@ describe("success", () => {
     ]);
 
     const onDisk = (await Bun.file(
-      join(dir, EVALS_DIR, metrics.eval_id, "metrics.json"),
+      join(await evalsDir(dir), metrics.eval_id, "metrics.json"),
     ).json()) as EvalMetricsOk;
     const lock = (await Bun.file(evalFile("lock.json")).json()) as {
       files: Record<string, string>;
@@ -251,6 +255,12 @@ describe("success", () => {
         std: metrics.std,
       }),
     ]);
+
+    // The same event is the runner's record outside the project; nothing is written to .ml-ralph/evals
+    expect(await readEvalRecord(dir, metrics.eval_id)).toEqual(
+      (await logEvents())[0] as unknown as EvalEvent,
+    );
+    expect(await readdir(join(dir, ".ml-ralph"))).not.toContain("evals");
   });
 
   test("works from a subdirectory with a relative candidate", async () => {
@@ -323,7 +333,7 @@ describe("failure", () => {
     // The pod's usage line is not part of the evaluator's error
     expect(metrics.reason).not.toContain("pod-usage");
     const raw = (await Bun.file(
-      join(dir, EVALS_DIR, metrics.eval_id, "metrics.json"),
+      join(await evalsDir(dir), metrics.eval_id, "metrics.json"),
     ).json()) as Record<string, unknown>;
     expect(raw.status).toBe("failed");
     for (const key of ["scores", "mean", "std", "score"]) {

@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { lockEvalContract } from "./eval-lock.ts";
 import { scoreHoldout } from "./holdout.ts";
 import { readActiveJobs, stopJob } from "./jobs.ts";
+import { evalsDir, recordsDir } from "./records.ts";
 import { RalphRunner, type RunCompleteReason } from "./runner.ts";
 import {
   API_KEY_ENV,
@@ -67,6 +68,38 @@ describe("containerArgs", () => {
 
   test("ends with the image and the command", () => {
     expect(args.slice(-4)).toEqual([SANDBOX_IMAGE, "claude", "-p", "hi"]);
+  });
+  test("no container of any kind mounts the runner's records store", async () => {
+    const project = await mkdtemp(join(tmpdir(), "ml-ralph-sbx-records-"));
+    try {
+      const records = await recordsDir(project);
+      const configDir = join(records, "..", "..");
+      const outside = (m: string) => {
+        const host = m.split(":")[0] as string;
+        return !host.startsWith(configDir) && !configDir.startsWith(`${host}/`);
+      };
+      const agent = containerArgs({ ...spec, projectPath: project }, [
+        "claude",
+      ]);
+      const wrap = commandWrapper("docker", project);
+      const wrapped = (["job", "eval", "holdout"] as const).map(
+        (kind) =>
+          wrap(["python", "x.py"], {
+            kind,
+            readOnlyMounts: ["/tmp/ml-ralph-eval-x", "/data/sealed"],
+          }).argv,
+      );
+      for (const argv of [agent, ...wrapped]) {
+        const mounts = argv.flatMap((a, i) =>
+          argv[i - 1] === "-v" ? [a] : [],
+        );
+        expect(mounts.length).toBeGreaterThan(0);
+        expect(mounts.every(outside)).toBe(true);
+        expect(argv.join(" ")).not.toContain(records);
+      }
+    } finally {
+      await rm(project, { recursive: true, force: true });
+    }
   });
 });
 
@@ -208,6 +241,17 @@ describe("checkSandbox", () => {
       );
   });
 
+  test("refuses when the runner's records would be inside the project directory", async () => {
+    const docker = await stubDocker(stub);
+    const result = await checkSandbox({
+      projectPath: dir,
+      docker,
+      env: { [API_KEY_ENV]: "sk-test", XDG_CONFIG_HOME: join(dir, "cfg") },
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("runner's records");
+  });
+
   test("a holdout outside the project, or none, is accepted", async () => {
     const docker = await stubDocker(stub);
     await setHolidayConfig(sealed);
@@ -307,9 +351,12 @@ describe("request forwarding", () => {
     }
     const evalId = /^eval_id: (\S+)/m.exec(result.stdout)?.[1];
     expect(evalId).toMatch(/^eval-/);
+    // The scores went to the records store, which no container line mentions
+    const records = await recordsDir(dir);
+    for (const line of await calls(stub)) expect(line).not.toContain(records);
     expect(
       await Bun.file(
-        join(dir, ".ml-ralph/evals", evalId as string, "metrics.json"),
+        join(await evalsDir(dir), evalId as string, "metrics.json"),
       ).exists(),
     ).toBe(true);
   });

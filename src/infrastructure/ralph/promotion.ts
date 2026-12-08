@@ -2,7 +2,8 @@
  * Promotion gate - the runner, not the agent, decides whether a candidate becomes the incumbent
  */
 
-import { rename } from "node:fs/promises";
+import { mkdir, rename } from "node:fs/promises";
+import { dirname } from "node:path";
 import {
   type EvalContract,
   validateEvalContract,
@@ -12,6 +13,7 @@ import {
   type EvalMetrics,
   type EvalMetricsOk,
   readEvalMetrics,
+  readEvalRecord,
 } from "./eval-metrics.ts";
 import { BEST_TAG, runGit, trackedChanges } from "./git.ts";
 import {
@@ -19,15 +21,10 @@ import {
   type InvalidRunnerEvent,
 } from "./log-command.ts";
 import { readLogFile } from "./log-parser.ts";
-import type {
-  EvalEvent,
-  HypothesisEvent,
-  PromotionEvent,
-} from "./templates.ts";
+import { baselineFile, incumbentFile } from "./records.ts";
+import type { HypothesisEvent, PromotionEvent } from "./templates.ts";
 import { type VerifyCandidateOptions, verifyCandidate } from "./verifier.ts";
 
-export const INCUMBENT_PATH = ".ml-ralph/incumbent.json";
-export const BASELINE_PATH = ".ml-ralph/baseline.json";
 const CONTRACT_PATH = ".ml-ralph/eval/contract.json";
 const MAX_REASON_CHARS = 200;
 const MAX_ID_CHARS = 100;
@@ -143,7 +140,7 @@ export function decideOnScore(input: {
   return { beats: improvement > margin, improvement, margin };
 }
 
-/** Read incumbent.json: "none" when absent, "invalid" when it exists but is unusable */
+/** Read incumbent.json from the records store: "none" when absent, "invalid" when it exists but is unusable */
 export async function readIncumbent(
   projectPath: string,
 ): Promise<
@@ -151,7 +148,7 @@ export async function readIncumbent(
   | { state: "invalid" }
   | { state: "ok"; incumbent: Incumbent }
 > {
-  const file = Bun.file(`${projectPath}/${INCUMBENT_PATH}`);
+  const file = Bun.file(await incumbentFile(projectPath));
   if (!(await file.exists())) return { state: "none" };
   try {
     const value = (await file.json()) as Partial<Incumbent> | null;
@@ -210,26 +207,30 @@ const defaultTagBest: PromotionDeps["tagBest"] = async (projectPath, sha) => {
 
 /**
  * Remember the commit the run started from, once, so the first candidate's
- * diff is taken against the code the baseline score belongs to.
+ * diff is taken against the code the baseline score belongs to. Kept in the
+ * records store; a .ml-ralph/baseline.json in the project is never read.
  */
 export async function recordBaselineRef(
   projectPath: string,
   gitHead: PromotionDeps["gitHead"] = defaultGitHead,
 ): Promise<void> {
-  if (await Bun.file(`${projectPath}/${BASELINE_PATH}`).exists()) return;
+  const path = await baselineFile(projectPath);
+  if (await Bun.file(path).exists()) return;
   const head = await gitHead(projectPath, false);
   if (!head.ok) return;
+  await mkdir(dirname(path), { recursive: true });
   await Bun.write(
-    `${projectPath}/${BASELINE_PATH}`,
+    path,
     `${JSON.stringify({ ref: head.ref, recorded_at: new Date().toISOString() }, null, 2)}\n`,
   );
 }
 
-async function readBaselineRef(projectPath: string): Promise<string | null> {
+/** The commit recordBaselineRef kept; null when none was recorded */
+export async function readBaselineRef(
+  projectPath: string,
+): Promise<string | null> {
   try {
-    const value = (await Bun.file(
-      `${projectPath}/${BASELINE_PATH}`,
-    ).json()) as {
+    const value = (await Bun.file(await baselineFile(projectPath)).json()) as {
       ref?: unknown;
     } | null;
     return typeof value?.ref === "string" && value.ref ? value.ref : null;
@@ -253,18 +254,19 @@ const withinLock = (m: EvalMetrics, files: EvalLock["files"]) =>
 
 /**
  * Decide on a `<candidate_complete>` and log a `promotion` event with the
- * evidence. Promotes (and points .ml-ralph/incumbent.json at the candidate)
+ * evidence. Promotes (and points the stored incumbent.json at the candidate)
  * only when all of these hold:
  *
- * - the eval is in the runner's own `eval` events from this iteration and its
+ * - the runner's own record of the eval is from this iteration and its
  *   metrics.json says `status: "ok"` under the current lock;
  * - the committed candidate, diffed against the incumbent (or the baseline
  *   commit), is approved by the independent verifier;
  * - its mean beats the incumbent's mean (or `baseline_score` with no incumbent)
  *   by more than the larger of the two seed stds, in the contract's direction.
  *
- * Scores and the eval id come only from the runner's `eval` event and
- * `.ml-ralph/evals/<id>/metrics.json`, never from the agent's experiment event.
+ * Scores, the eval id, the incumbent and the baseline commit come only from
+ * the records store outside the project (records.ts), never from the agent's
+ * experiment event, log.jsonl or files under .ml-ralph/.
  * Every failure to establish a fact rejects; nothing here throws.
  */
 export async function judgeCandidate(
@@ -346,16 +348,15 @@ async function judge(
     );
   }
 
-  // The runner's own record of the eval, from this iteration
-  const events = await readLogFile(projectPath);
-  const evalEvent = events.find(
-    (e): e is EvalEvent =>
-      e.type === "eval" &&
-      e.eval_id === claimedEvalId &&
-      e.ts >= iterationStartedAt &&
-      // A worker cannot hand in the other worker's eval
-      (options.worker === undefined || e.worker === options.worker),
-  );
+  // The runner's own record of the eval, from this iteration (never an eval event in log.jsonl)
+  const record = await readEvalRecord(projectPath, claimedEvalId);
+  const evalEvent =
+    record &&
+    record.ts >= iterationStartedAt &&
+    // A worker cannot hand in the other worker's eval
+    (options.worker === undefined || record.worker === options.worker)
+      ? record
+      : null;
   if (!evalEvent) {
     return reject(
       "no eval with that eval_id was run in this iteration; run ml-ralph eval on the candidate first",
@@ -466,7 +467,11 @@ async function judge(
     );
   }
 
-  const hypothesis = pickHypothesis(events, iterationStartedAt, options.worker);
+  const hypothesis = pickHypothesis(
+    await readLogFile(projectPath),
+    iterationStartedAt,
+    options.worker,
+  );
   if (!hypothesis) {
     return reject("no hypothesis with rubrics was logged for this candidate");
   }
@@ -494,9 +499,10 @@ async function judge(
     verifier_id: verdict.id,
     promoted_at: new Date().toISOString(),
   };
-  const tmp = `${projectPath}/${INCUMBENT_PATH}.tmp`;
-  await Bun.write(tmp, `${JSON.stringify(promoted, null, 2)}\n`);
-  await rename(tmp, `${projectPath}/${INCUMBENT_PATH}`);
+  const target = await incumbentFile(projectPath);
+  await mkdir(dirname(target), { recursive: true });
+  await Bun.write(`${target}.tmp`, `${JSON.stringify(promoted, null, 2)}\n`);
+  await rename(`${target}.tmp`, target);
   // The promotion stands even when the tag cannot be moved
   const tagError = await (deps.tagBest ?? defaultTagBest)(
     projectPath,

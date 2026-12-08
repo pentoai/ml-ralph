@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeRunId } from "./budget.ts";
 import { lockEvalContract } from "./eval-lock.ts";
+import { incumbentFile } from "./records.ts";
 import { EVAL_COMMAND, RALPH_MD, TUNE_COMMAND } from "./templates.ts";
 import {
   runTuneCommand,
@@ -207,9 +208,7 @@ describe("a sweep", () => {
     await tune(["--trials", "2"], scripted([0.3, 0.8]));
     expect(await git("rev-parse", "ralph/best")).toBe(before);
     expect(await git("rev-parse", "HEAD")).toBe(head);
-    expect(await Bun.file(join(dir, ".ml-ralph/incumbent.json")).exists()).toBe(
-      false,
-    );
+    expect(await Bun.file(await incumbentFile(dir)).exists()).toBe(false);
     expect((await logEvents()).some((e) => e.type === "promotion")).toBe(false);
   });
 

@@ -2,16 +2,15 @@
  * Runner-written eval metrics - the only metric files anything downstream trusts
  */
 
-import { readdir, realpath } from "node:fs/promises";
+import { mkdir, readdir, realpath, rename } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type EvalDirection,
   validateEvalContract,
 } from "../../domain/validation/index.ts";
+import { evalsDir } from "./records.ts";
 import type { PodUsage } from "./runpod/usage.ts";
-
-/** Where `ml-ralph eval` writes one directory per eval, relative to the project */
-export const EVALS_DIR = ".ml-ralph/evals";
+import type { EvalEvent } from "./templates.ts";
 
 const EVAL_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
@@ -72,26 +71,87 @@ function isEvalMetrics(value: unknown, evalId: string): value is EvalMetrics {
   );
 }
 
+/** Read one file of an eval's record directory, refusing a symlink out of the records store */
+async function readEvalFile(
+  projectPath: string,
+  evalId: string,
+  name: string,
+): Promise<unknown> {
+  if (!EVAL_ID.test(evalId)) return null;
+  try {
+    const evalsRoot = await realpath(await evalsDir(projectPath));
+    const file = await realpath(join(evalsRoot, evalId, name));
+    if (!file.startsWith(`${evalsRoot}/`)) return null;
+    return await Bun.file(file).json();
+  } catch {
+    return null;
+  }
+}
+
+/** Write one file of an eval's record directory by rename, so a reader never sees half of it */
+async function writeEvalFile(
+  projectPath: string,
+  evalId: string,
+  name: string,
+  value: unknown,
+): Promise<void> {
+  const dir = join(await evalsDir(projectPath), evalId);
+  await mkdir(dir, { recursive: true });
+  const tmp = join(dir, `${name}.tmp`);
+  await Bun.write(tmp, `${JSON.stringify(value, null, 2)}\n`);
+  await rename(tmp, join(dir, name));
+}
+
 /**
- * Read .ml-ralph/evals/<evalId>/metrics.json. Null when the id is not a plain
- * name, the file is missing or malformed, its eval_id disagrees with the
- * directory, or it resolves (via a symlink) to somewhere outside the evals
- * directory. Metric files anywhere else are never read.
+ * Read an eval's metrics.json from the runner's records store, outside the
+ * project. Null when the id is not a plain name, the file is missing or
+ * malformed, its eval_id disagrees with the directory, or it resolves (via a
+ * symlink) outside the store. Metric files anywhere else, including the
+ * project's old .ml-ralph/evals/, are never read.
  */
 export async function readEvalMetrics(
   projectPath: string,
   evalId: string,
 ): Promise<EvalMetrics | null> {
-  if (!EVAL_ID.test(evalId)) return null;
-  try {
-    const evalsRoot = await realpath(join(projectPath, EVALS_DIR));
-    const file = await realpath(join(evalsRoot, evalId, "metrics.json"));
-    if (!file.startsWith(`${evalsRoot}/`)) return null;
-    const parsed: unknown = await Bun.file(file).json();
-    return isEvalMetrics(parsed, evalId) ? parsed : null;
-  } catch {
-    return null;
-  }
+  const parsed = await readEvalFile(projectPath, evalId, "metrics.json");
+  return isEvalMetrics(parsed, evalId) ? parsed : null;
+}
+
+/** Record an eval's metrics.json in the records store */
+export function writeEvalMetrics(
+  projectPath: string,
+  metrics: EvalMetrics,
+): Promise<void> {
+  return writeEvalFile(projectPath, metrics.eval_id, "metrics.json", metrics);
+}
+
+/**
+ * The runner's own copy of an eval's `eval` event (with ts and worker), from
+ * the records store. The promotion gate reads this, never log.jsonl.
+ */
+export async function readEvalRecord(
+  projectPath: string,
+  evalId: string,
+): Promise<EvalEvent | null> {
+  const e = (await readEvalFile(
+    projectPath,
+    evalId,
+    "event.json",
+  )) as Partial<EvalEvent> | null;
+  return e?.type === "eval" &&
+    e.eval_id === evalId &&
+    typeof e.ts === "string" &&
+    (e.status === "ok" || e.status === "failed")
+    ? (e as EvalEvent)
+    : null;
+}
+
+/** Record the runner's `eval` event in the records store */
+export function writeEvalRecord(
+  projectPath: string,
+  event: EvalEvent,
+): Promise<void> {
+  return writeEvalFile(projectPath, event.eval_id, "event.json", event);
 }
 
 /** What the TUI shows for a finished eval; read from the runner's metrics.json only */
@@ -124,7 +184,7 @@ export const createEvalCache = (): EvalCache => ({
   failed: new Set(),
 });
 
-/** The evals under .ml-ralph/evals/ that finished with status ok */
+/** The evals in the records store that finished with status ok */
 export async function readVerifiedEvals(
   projectPath: string,
   cache: EvalCache = createEvalCache(),
@@ -136,7 +196,7 @@ export async function readVerifiedEvals(
   }
   let names: string[];
   try {
-    names = await readdir(join(projectPath, EVALS_DIR));
+    names = await readdir(await evalsDir(projectPath));
   } catch {
     cache.ok.clear();
     cache.failed.clear();

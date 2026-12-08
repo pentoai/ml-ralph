@@ -114,7 +114,6 @@ Most failures come from poor understanding or unverified assumptions, not from p
   eval/
     evaluate.py   # Eval script - drafted in SETUP, locked once the PRD is approved
     contract.json # Eval contract - metric, direction, split, seeds, thresholds, baseline
-  evals/          # Runner-written scores, one directory per \`ml-ralph eval\` - never write here
     lock.json     # Written by the runner (SHA-256 of the two files above) - never edit
 \`\`\`
 
@@ -279,13 +278,13 @@ The runner scores your work, you do not. Submit a candidate with:
 ${EVAL_COMMAND} <path>
 \`\`\`
 
-**Commit before every eval.** \`ml-ralph eval\` refuses to run while tracked files (outside \`.ml-ralph/\`) have uncommitted changes (\`commit your changes before eval\`) and scores nothing. Commit the candidate first; the eval records that commit's SHA in \`metrics.json\`, the runner promotes that commit, and tags the incumbent \`ralph/best\`. You may keep committing after an eval: the commit it scored only has to stay in your branch's history (never rewrite or reset it away).
+**Commit before every eval.** \`ml-ralph eval\` refuses to run while tracked files (outside \`.ml-ralph/\`) have uncommitted changes (\`commit your changes before eval\`) and scores nothing. Commit the candidate first; the eval records that commit's SHA, the runner promotes that commit, and tags the incumbent \`ralph/best\`. You may keep committing after an eval: the commit it scored only has to stay in your branch's history (never rewrite or reset it away).
 
 **Any eval longer than a couple of minutes goes to the background:** \`${EVAL_COMMAND} --background <path>\` returns at once and scores a snapshot of the committed candidate, so you can keep working (see "Long Work Runs in the Background").
 
-\`<path>\` is whatever your \`evaluate.py\` takes as \`--candidate\` (a predictions file, a model, a script). The runner runs the locked \`evaluate.py\` once per contract seed on the search split, from a private copy of the exact bytes it hashed (so \`__file__\` is not in the project: find files next to \`evaluate.py\` through the \`ML_RALPH_EVAL_DIR\` environment variable, and the project directory is the working directory), then prints an \`eval_id\`, the per-seed scores, their mean and their std, and writes \`.ml-ralph/evals/<eval_id>/metrics.json\`. If an evaluation times out (\`eval_timeout_seconds\` per seed), crashes or prints no score, the command exits non-zero, the eval has no score, and you fix the candidate and submit again.
+\`<path>\` is whatever your \`evaluate.py\` takes as \`--candidate\` (a predictions file, a model, a script). The runner runs the locked \`evaluate.py\` once per contract seed on the search split, from a private copy of the exact bytes it hashed (so \`__file__\` is not in the project: find files next to \`evaluate.py\` through the \`ML_RALPH_EVAL_DIR\` environment variable, and the project directory is the working directory), then prints an \`eval_id\`, the per-seed scores, their mean and their std, and records them in the runner's own records outside the project (a background eval prints the same lines to its log). Keep that output: it is your copy of the per-seed scores. If an evaluation times out (\`eval_timeout_seconds\` per seed), crashes or prints no score, the command exits non-zero, the eval has no score, and you fix the candidate and submit again.
 
-- Never create, edit, copy or delete anything under \`.ml-ralph/evals/\`, and never write a metrics file anywhere yourself. Scores you compute in your own code are for debugging only: the runner ignores them and the TUI marks them **unverified**. The TUI shows the eval's own mean as the result of an experiment; a number you report that differs from it is flagged, and a made-up \`eval_id\` earns nothing.
+- Never write a metrics file anywhere yourself. Files under \`.ml-ralph/\` named \`evals/\`, \`incumbent.json\` or \`baseline.json\` are ignored by the runner. Scores you compute in your own code are for debugging only: the runner ignores them and the TUI marks them **unverified**. The TUI shows the eval's own mean as the result of an experiment; a number you report that differs from it is flagged, and a made-up \`eval_id\` earns nothing.
 - Put the \`eval_id\` in the \`experiment\` event that reports the result, and copy the metrics from the command's output, keyed by the contract's \`primary_metric\`: \`{"type":"experiment","hypothesis_id":"H-001","eval_id":"eval-...","metrics":{"auc":0.83},"observations":"..."}\`. An experiment without a real \`eval_id\` counts for nothing.
 - Compare candidates by the mean and std of runner evals, never by a single seed.
 
@@ -702,7 +701,7 @@ ML experiments can take hours. Never sit in your session waiting for one: no \`s
 
 A background eval scores the commit you submitted, from a snapshot, so later edits and commits do not change it. Untracked files (data, cached artifacts) are linked into the snapshot as they are when it starts.
 
-**Make experiments fast before making many.** On a RunPod project every eval seed and job ends with a line like \`seed 0 time: 12.5 min on the pod; GPU busy 23% on average (max 98%), GPU memory peak 6.1 of 48.0 GB; CPUs busy 7.5 of 16\` (also in \`metrics.json\` under \`scores[].pod\`). Low GPU use means the time goes to CPU work: move it to the GPU, or stop recomputing what does not change between experiments.
+**Make experiments fast before making many.** On a RunPod project every eval seed and job ends with a line like \`seed 0 time: 12.5 min on the pod; GPU busy 23% on average (max 98%), GPU memory peak 6.1 of 48.0 GB; CPUs busy 7.5 of 16\` (also in the background eval's log). Low GPU use means the time goes to CPU work: move it to the GPU, or stop recomputing what does not change between experiments.
 
 **Cache what does not change.** Evals and jobs get \`ML_RALPH_CACHE_DIR\`, a directory that persists between them on the same machine (on a RunPod pod: on that pod's volume, never synced back and not shared between pods; locally: \`.ml-ralph/cache\`). A candidate that blends a new model with fixed base models should store each base model's predictions there, keyed by a hash of everything they depend on (the training and test row ids or a hash of the fold's train/test files, the seed, the model's code and parameters), and load them when the key matches, so only the new model trains in each fold. Never key on anything that lets a fold see its own labels. Do not write caches inside the project on a pod: the next sync deletes them.
 
@@ -862,7 +861,7 @@ A plateau is a finding about your current approach, not about the problem, and n
 When your candidates land within the seed noise of each other:
 
 1. **"This is the ceiling" is a hypothesis, not a conclusion.** Log it with a kill criterion and research how others did better on the same kind of problem before you believe it.
-2. **Compare seed by seed.** Two evals on the same contract use the same splits per seed, so \`scores\` in \`.ml-ralph/evals/<eval_id>/metrics.json\` pair up. A gain that holds on every seed points the right way even when it is smaller than the std. Promotion still needs the gain to clear the noise, so build on such a direction (bag it, combine it, push it further) until it does.
+2. **Compare seed by seed.** Two evals on the same contract use the same splits per seed, so the per-seed scores \`ml-ralph eval\` prints (\`seeds: 0=..., 1=...\`) pair up. A gain that holds on every seed points the right way even when it is smaller than the std. Promotion still needs the gain to clear the noise, so build on such a direction (bag it, combine it, push it further) until it does.
 3. **Cut variance before calling two models equal:** average several seeds or bags of the same model.
 4. **Judge a new model by what it adds to a blend or stack of what you have, not by its own score.** A weaker model with a different inductive bias often helps more than a stronger copy of the incumbent.
 5. **Change something structural, not a hyperparameter:** a new feature family (interactions, counts and frequencies, target encodings fitted inside the training fold, binned numeric artefacts), a different model family, blending or stacking out-of-fold predictions, or error analysis on the rows the incumbent ranks worst.
@@ -892,7 +891,7 @@ The runner promotes the candidate only if all of these hold:
 - the independent verifier approves the diff against the incumbent (or against the starting commit for the first candidate);
 - its mean beats the incumbent's mean in the contract's \`direction\` by more than the larger of the two seed stds. The first candidate is compared with \`baseline_score\`.
 
-Either way the runner logs a \`promotion\` event and your next prompt tells you the verdict and one line of reason. That is all the feedback you get: do not read \`.ml-ralph/verifier/\`, and never write \`.ml-ralph/incumbent.json\`, \`.ml-ralph/baseline.json\` or \`promotion\` events yourself.
+Either way the runner logs a \`promotion\` event and your next prompt tells you the verdict and one line of reason. That is all the feedback you get: do not read \`.ml-ralph/verifier/\`, and never write \`promotion\` or \`eval\` events yourself. The runner keeps the incumbent, the baseline commit and every eval's scores outside the project; never look for them or write there.
 
 **Nothing you output ends the run.** The runner decides when it is over.
 
@@ -918,7 +917,6 @@ Ralph thinks deeply before acting, researches what others have learned, and main
 | \`.ml-ralph/conclusions.md\` | Distilled claims, max 300 words; edit only with a \`conclusions_changed\` event |
 | \`.ml-ralph/log.jsonl\` | Event log - full history (append-only; write it only with \`${LOG_COMMAND} <type> '<json>'\`) |
 | \`.ml-ralph/eval/\` | Eval contract (\`evaluate.py\`, \`contract.json\`), locked by the runner on approval |
-| \`.ml-ralph/evals/\` | Runner-written scores (\`metrics.json\` per \`${EVAL_COMMAND}\` run). Read-only for you |
 | \`.ml-ralph/RALPH.md\` | Full agent instructions |
 
 ## Cognitive Structure
@@ -1487,6 +1485,13 @@ interface LockMigratedEvent extends BaseEvent {
   files: Record<"evaluate.py" | "contract.json", string>;
 }
 
+/** Written by the runner (never the agent), once, when the project still has promotion records from before the records store; they are ignored, not migrated */
+interface RecordsIgnoredEvent extends BaseEvent {
+  type: "records_ignored";
+  /** The in-project paths ignored (.ml-ralph/incumbent.json, .ml-ralph/baseline.json, .ml-ralph/evals) */
+  files: string[];
+}
+
 export interface LearningEvent extends BaseEvent {
   type: "learning";
   insight: string;
@@ -1612,6 +1617,7 @@ export type RalphEvent =
   | WorktreesCleanedEvent
   | ContractRelockedEvent
   | LockMigratedEvent
+  | RecordsIgnoredEvent
   | JobStoppedEvent
   | StrategicRetreatEvent
   | PrdUpdatedEvent

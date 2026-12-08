@@ -15,7 +15,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { lockEvalContract, readEvalLock } from "./eval-lock.ts";
 import type { HoldoutResult } from "./holdout.ts";
-import { BASELINE_PATH, type PromotionDeps } from "./promotion.ts";
+import type { PromotionDeps } from "./promotion.ts";
+import { baselineFile, evalsDir } from "./records.ts";
 import {
   __testing,
   type CompletionDeps,
@@ -625,6 +626,43 @@ function backgroundWaitTests(f: GateFixtures) {
   });
 }
 
+/** What `ml-ralph eval` records in the runner's store: metrics.json and its own eval event, which it returns */
+async function storeEval(
+  dir: string,
+  lockFiles: Record<string, string>,
+  id: string,
+  candidate: string,
+  mean: number,
+): Promise<Record<string, unknown>> {
+  const evalDir = join(await evalsDir(dir), id);
+  const now = new Date().toISOString();
+  await Bun.write(
+    join(evalDir, "metrics.json"),
+    JSON.stringify({
+      eval_id: id,
+      contract_hash: lockFiles["contract.json"],
+      evaluate_hash: lockFiles["evaluate.py"],
+      candidate,
+      split: "cv_5fold",
+      created_at: now,
+      status: "ok",
+      scores: [{ seed: 0, score: mean }],
+      mean,
+      std: 0.001,
+    }),
+  );
+  const event = {
+    ts: now,
+    type: "eval",
+    eval_id: id,
+    status: "ok",
+    candidate,
+    mean,
+  };
+  await Bun.write(join(evalDir, "event.json"), JSON.stringify(event));
+  return event;
+}
+
 describe("RalphRunner completion gate", () => {
   const CONTRACT = {
     primary_metric: "auc",
@@ -723,29 +761,8 @@ describe("RalphRunner completion gate", () => {
   async function writeEval(mean: number): Promise<string> {
     const id = `eval-${++evalCounter}`;
     const candidate = "submissions/h001.csv";
-    await mkdir(join(dir, ".ml-ralph/evals", id), { recursive: true });
-    await Bun.write(
-      join(dir, ".ml-ralph/evals", id, "metrics.json"),
-      JSON.stringify({
-        eval_id: id,
-        contract_hash: lockFiles["contract.json"],
-        evaluate_hash: lockFiles["evaluate.py"],
-        candidate,
-        split: "cv_5fold",
-        created_at: new Date().toISOString(),
-        status: "ok",
-        scores: [{ seed: 0, score: mean }],
-        mean,
-        std: 0.001,
-      }),
-    );
-    await appendLog({
-      type: "eval",
-      eval_id: id,
-      status: "ok",
-      candidate,
-      mean,
-    });
+    const event = await storeEval(dir, lockFiles, id, candidate, mean);
+    await appendLog(event);
     return id;
   }
 
@@ -808,7 +825,7 @@ describe("RalphRunner completion gate", () => {
     expect((await lockEvalContract(dir)).ok).toBe(true);
     lockFiles = await lockedFiles(dir);
     await Bun.write(
-      join(dir, BASELINE_PATH),
+      await baselineFile(dir),
       JSON.stringify({ ref: "b".repeat(40), recorded_at: "2000-01-01" }),
     );
     await Bun.write(join(dir, ".ml-ralph/log.jsonl"), "");

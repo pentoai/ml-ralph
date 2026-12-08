@@ -17,10 +17,11 @@ import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { runEvalCommand } from "./eval-command.ts";
 import { lockEvalContract } from "./eval-lock.ts";
-import { EVALS_DIR, readEvalMetrics } from "./eval-metrics.ts";
+import { readEvalMetrics } from "./eval-metrics.ts";
 import { holdoutGap, scoreHoldout } from "./holdout.ts";
 import { holdoutConfigFile, readHoldoutPath } from "./holdout-config.ts";
 import { initRalph } from "./init.ts";
+import { evalsDir } from "./records.ts";
 import { RalphRunner } from "./runner.ts";
 
 /** Search runs score 0.9; a holdout run scores the number in the holdout file */
@@ -278,7 +279,7 @@ describe("scoreHoldout", () => {
       mean: 0.9,
     });
     const rawMetrics = await Bun.file(
-      join(dir, EVALS_DIR, evalId, "metrics.json"),
+      join(await evalsDir(dir), evalId, "metrics.json"),
     ).text();
     expect(rawMetrics).not.toContain("holdout");
     const record = await holdoutRecord(evalId);
