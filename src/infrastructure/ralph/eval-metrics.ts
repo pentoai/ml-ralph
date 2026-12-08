@@ -8,6 +8,7 @@ import {
   type EvalDirection,
   validateEvalContract,
 } from "../../domain/validation/index.ts";
+import type { PodUsage } from "./runpod/usage.ts";
 
 /** Where `ml-ralph eval` writes one directory per eval, relative to the project */
 export const EVALS_DIR = ".ml-ralph/evals";
@@ -17,6 +18,10 @@ const EVAL_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 export interface EvalSeedScore {
   seed: number;
   score: number;
+  /** Wall-clock seconds the seed's evaluate.py run took */
+  seconds?: number;
+  /** How busy the RunPod pod was during the seed (RunPod executor only) */
+  pod?: PodUsage;
 }
 
 interface EvalMetricsBase {

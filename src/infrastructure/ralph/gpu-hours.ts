@@ -1,6 +1,8 @@
 /**
- * GPU-hours ledger: one record per `ml-ralph job start --gpus N` job under
- * .ml-ralph/budget/gpu-jobs/, so the run's usage survives job ends and restarts
+ * GPU-hours ledger: one record per `ml-ralph job start --gpus N` job, and one
+ * per command run on a RunPod pod (an eval seed, a holdout score, a job),
+ * under .ml-ralph/budget/gpu-jobs/, so the run's usage survives job ends and
+ * restarts
  */
 
 import { mkdir, readdir, rename, writeFile } from "node:fs/promises";
@@ -21,6 +23,10 @@ export interface GpuJobRecord {
   /** Last time the job's `job start` process confirmed the job was alive */
   last_seen: number;
   ended_at?: number;
+  /** A RunPod lease: what the pod costs per hour */
+  usd_per_hr?: number;
+  /** A RunPod lease: eval, holdout or job */
+  kind?: string;
 }
 
 const recordPath = (projectDir: string, jobId: string) =>
@@ -86,12 +92,24 @@ export async function readGpuHours(
   now = Date.now(),
   alive: (pid: number) => boolean = pidAlive,
 ): Promise<number> {
-  if (!runId) return 0;
-  let hours = 0;
+  return (await readGpuSpend(projectDir, runId, now, alive)).gpuHours;
+}
+
+/** GPU-hours of `runId` (as readGpuHours) and what its RunPod leases cost in USD */
+export async function readGpuSpend(
+  projectDir: string,
+  runId: string | null,
+  now = Date.now(),
+  alive: (pid: number) => boolean = pidAlive,
+): Promise<{ gpuHours: number; podUsd: number }> {
+  const spend = { gpuHours: 0, podUsd: 0 };
+  if (!runId) return spend;
   for (const r of await readGpuJobs(projectDir)) {
     if (r.run_id !== runId) continue;
     const end = r.ended_at ?? (alive(r.pid) ? now : r.last_seen);
-    hours += (r.gpus * Math.max(0, end - r.started_at)) / MS_PER_HOUR;
+    const hours = Math.max(0, end - r.started_at) / MS_PER_HOUR;
+    spend.gpuHours += r.gpus * hours;
+    spend.podUsd += (r.usd_per_hr ?? 0) * hours;
   }
-  return hours;
+  return spend;
 }

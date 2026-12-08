@@ -23,6 +23,11 @@ export class HintQueue {
     return taken;
   }
 
+  /** Whether `worker` has a hint it has not had yet */
+  has(worker: number): boolean {
+    return this.hints.length > (this.seen.get(worker) ?? 0);
+  }
+
   /** Hints some live worker has yet to get */
   pending(alive: number[]): number {
     return this.hints.length - this.lowest(alive);

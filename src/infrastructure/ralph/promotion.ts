@@ -54,6 +54,12 @@ export interface PromotionDeps {
   gitHead: (projectPath: string, requireClean: boolean) => Promise<GitHead>;
   /** Force-move the ralph/best tag to a promoted commit; an error string on failure */
   tagBest: (projectPath: string, sha: string) => Promise<string | null>;
+  /** Is `sha` an ancestor of `head` (a background eval scored a commit the worker has since built on) */
+  isAncestor: (
+    projectPath: string,
+    sha: string,
+    head: string,
+  ) => Promise<boolean>;
 }
 
 export interface JudgeCandidateOptions {
@@ -186,6 +192,14 @@ export const defaultGitHead: PromotionDeps["gitHead"] = async (
   }
   return { ok: true, ref: head.out.trim() };
 };
+
+const defaultIsAncestor: PromotionDeps["isAncestor"] = async (
+  projectPath,
+  sha,
+  head,
+) =>
+  (await runGit(projectPath, ["merge-base", "--is-ancestor", sha, head]))
+    .code === 0;
 
 const defaultTagBest: PromotionDeps["tagBest"] = async (projectPath, sha) => {
   const tag = await runGit(projectPath, ["tag", "-f", BEST_TAG, sha]);
@@ -428,11 +442,20 @@ async function judge(
   }
 
   // Only a candidate that already wins on score is worth a verifier session
-  const head = await gitHead(options.gitPath ?? projectPath, true);
-  if (!head.ok) return reject(head.error);
-  if (metrics.sha && metrics.sha !== head.ref) {
+  const current = await gitHead(options.gitPath ?? projectPath, true);
+  if (!current.ok) return reject(current.error);
+  // The candidate is the commit the eval scored: HEAD, or (a background eval) a commit HEAD has since built on
+  const head = { ok: true as const, ref: metrics.sha ?? current.ref };
+  if (
+    head.ref !== current.ref &&
+    !(await (deps.isAncestor ?? defaultIsAncestor)(
+      options.gitPath ?? projectPath,
+      head.ref,
+      current.ref,
+    ))
+  ) {
     return reject(
-      `the eval scored commit ${metrics.sha.slice(0, 7)} but HEAD is ${head.ref.slice(0, 7)}; run ml-ralph eval again on the committed candidate`,
+      `the eval scored commit ${head.ref.slice(0, 7)}, which is not in HEAD ${current.ref.slice(0, 7)}'s history; run ml-ralph eval again on the committed candidate`,
     );
   }
   const baselineRef = await readBaselineRef(projectPath);

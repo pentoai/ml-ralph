@@ -67,14 +67,17 @@ export interface ProjectConfig {
   // Run budget caps; each is optional and an unset cap is not enforced
   max_wall_clock_minutes?: number; // Minutes of wall-clock time for a run
   max_usd?: number; // Summed total_cost_usd of the claude result events
-  max_gpu_hours?: number; // Summed gpus × runtime of `ml-ralph job start --gpus N` jobs
+  max_gpu_hours?: number; // Summed gpus × runtime of `ml-ralph job start --gpus N` jobs and of RunPod leases
   max_experiments_per_iteration?: number; // `ml-ralph eval` calls per iteration
 
   // Single-change ablations run after a completed run (default: 5, 0 disables)
   max_ablations?: number;
 
-  // End the run after this many iterations in a row without an `ml-ralph eval` (default: 3, 0 disables)
+  // End the run after this many iterations in a row without an `ml-ralph eval` or background task (default: 3, 0 disables)
   max_idle_iterations?: number;
+
+  // Wake a worker whose background tasks have run this long since its last iteration (default: 120, 0 never)
+  wake_check_minutes?: number;
 
   // "docker": each iteration's claude runs in a container that mounts only the project (default: host)
   sandbox?: "docker" | "none";

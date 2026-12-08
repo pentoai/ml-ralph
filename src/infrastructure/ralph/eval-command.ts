@@ -5,11 +5,12 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import {
   type EvalContract,
   validateEvalContract,
 } from "../../domain/validation/index.ts";
+import { BACKGROUND_RESULT_ENV } from "./background-env.ts";
 import { claimExperiment, experimentCapFor, readBudgetCaps } from "./budget.ts";
 import {
   describeEvalChanges,
@@ -27,8 +28,14 @@ import {
 import { evalCommit } from "./git.ts";
 import { readStoredLock } from "./lock-store.ts";
 import { appendValidatedEvent, locateProject } from "./log-command.ts";
+import {
+  describePodUsage,
+  type PodUsage,
+  splitPodUsage,
+} from "./runpod/usage.ts";
 import { executorWrapper } from "./runpod/wrapper.ts";
 import type { CommandWrapper } from "./sandbox.ts";
+import { withSnapshot } from "./snapshot.ts";
 import type { EvalEvent } from "./templates.ts";
 
 /** Per-seed timeout when the contract does not set eval_timeout_seconds */
@@ -60,11 +67,15 @@ export interface EvalCommandOptions {
   wrap?: CommandWrapper;
 }
 
-const USAGE = `Usage: ml-ralph eval <path>
+const USAGE = `Usage: ml-ralph eval [--background] <path>
 
 Runs the locked .ml-ralph/eval/evaluate.py once per contract seed on the
 search split and writes .ml-ralph/evals/<eval_id>/metrics.json, recording the HEAD commit.
-Commit your changes first: with uncommitted tracked changes it scores nothing.`;
+Commit your changes first: with uncommitted tracked changes it scores nothing.
+
+--background returns at once and scores the committed candidate from a
+snapshot of that commit; the runner hands you the result in your next
+iteration, which starts when the eval ends.`;
 
 const fail = (stderr: string, code = 1): EvalCommandResult => ({
   code,
@@ -72,7 +83,9 @@ const fail = (stderr: string, code = 1): EvalCommandResult => ({
   stderr: `${stderr}\n`,
 });
 
-type SeedRun = { ok: true; score: number } | { ok: false; reason: string };
+type SeedRun =
+  | { ok: true; score: number; seconds: number; pod?: PodUsage }
+  | { ok: false; reason: string };
 
 /** Signal the child's whole process group (it must be spawned `detached`) so what it started dies too */
 export function killTree(
@@ -123,6 +136,7 @@ async function runSeed(
   removeContainer?: () => void,
 ): Promise<SeedRun> {
   let proc: ReturnType<typeof Bun.spawn>;
+  const started = Date.now();
   try {
     proc = Bun.spawn(argv, {
       cwd,
@@ -140,13 +154,22 @@ async function runSeed(
   const read = (stream: unknown) =>
     new Response(stream as ReadableStream).text().catch(() => "");
   const stdout = read(proc.stdout);
-  const stderr = read(proc.stderr);
+  // A pod's usage line is not the evaluator's output: it never ends up in a failure reason
+  const stderr = read(proc.stderr).then(splitPodUsage);
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<"timeout">((res) => {
     timer = setTimeout(() => res("timeout"), timeoutSeconds * 1000);
   });
+  // Stopped (a background eval when its run ends): the seed's command goes too, wherever it runs
+  const onStop = () => {
+    killTree(proc, "SIGTERM");
+    removeContainer?.();
+    process.exit(143);
+  };
+  process.once("SIGTERM", onStop);
   const outcome = await Promise.race([proc.exited, timeout]);
+  process.off("SIGTERM", onStop);
   clearTimeout(timer);
 
   if (outcome === "timeout") {
@@ -161,7 +184,7 @@ async function runSeed(
 
   if (outcome !== 0) {
     // Redact before cutting, so a cut inside a secret cannot leave half of it behind
-    const tail = redactSecrets((await stderr).trim(), redact).slice(
+    const tail = redactSecrets((await stderr).text.trim(), redact).slice(
       -MAX_STDERR_CHARS,
     );
     const how =
@@ -181,7 +204,24 @@ async function runSeed(
       reason: `seed ${seed}: last stdout line is not a JSON object with a numeric "score"`,
     };
   }
-  return { ok: true, score };
+  const [pod] = (await stderr).usage;
+  return {
+    ok: true,
+    score,
+    seconds: Math.round((Date.now() - started) / 1000),
+    ...(pod ? { pod } : {}),
+  };
+}
+
+/** One line per seed with its time, and how busy its pod was; empty when no seed was timed */
+function seedTimes(scores: EvalSeedScore[]): string {
+  return scores
+    .filter((s) => s.seconds !== undefined)
+    .map(
+      (s) =>
+        `seed ${s.seed} time: ${s.pod ? describePodUsage(s.pod) : `${((s.seconds ?? 0) / 60).toFixed(1)} min`}\n`,
+    )
+    .join("");
 }
 
 function summarize(scores: number[]): { mean: number; std: number } {
@@ -365,7 +405,12 @@ export async function runEvaluatorSeeds(
       wrapped?.remove();
       if (!run.ok)
         return { ok: false, reason: redactSecrets(run.reason, redact) };
-      scores.push({ seed, score: run.score });
+      scores.push({
+        seed,
+        score: run.score,
+        seconds: run.seconds,
+        ...(run.pod ? { pod: run.pod } : {}),
+      });
     }
     return { ok: true, scores };
   } finally {
@@ -446,15 +491,29 @@ export async function runEvalCommand(
   const candidatePath = isAbsolute(candidateArg)
     ? candidateArg
     : resolve(cwd, candidateArg);
-  return scoreCandidate({
-    projectDir,
-    workDir,
-    locked,
-    sha,
-    candidatePath,
-    python: options.python ?? defaultPython(),
-    wrap: options.wrap,
-  });
+  const score = (dir: string) =>
+    scoreCandidate({
+      projectDir,
+      workDir: dir,
+      locked,
+      sha,
+      candidatePath: moveInto(candidatePath, workDir, dir),
+      python: options.python ?? defaultPython(),
+      wrap: options.wrap,
+    });
+  // In the background the agent keeps working in its worktree: score the commit, not the files as they change
+  const resultPath = (options.env ?? process.env)[BACKGROUND_RESULT_ENV];
+  if (resultPath && sha) {
+    const id = basename(resultPath).replace(/\.result\.json$/, "");
+    return withSnapshot({ projectDir, workDir, sha, id }, score);
+  }
+  return score(workDir);
+}
+
+/** `path` under `to` when it is under `from`, else unchanged */
+function moveInto(path: string, from: string, to: string): string {
+  const rel = relative(from, path);
+  return rel.startsWith("..") || isAbsolute(rel) ? path : join(to, rel);
 }
 
 export interface ScoreCandidateOptions {
@@ -557,7 +616,7 @@ export async function scoreCandidate(
   const perSeed = metrics.scores.map((s) => `${s.seed}=${s.score}`).join(", ");
   return {
     code: 0,
-    stdout: `eval_id: ${metrics.eval_id}\nseeds: ${perSeed}\ncommit: ${sha ?? "none"}\nmean: ${metrics.mean}\nstd: ${metrics.std}\nmetrics: ${where}\nLog the experiment with "eval_id":"${metrics.eval_id}" and these numbers.\n`,
+    stdout: `eval_id: ${metrics.eval_id}\nseeds: ${perSeed}\ncommit: ${sha ?? "none"}\nmean: ${metrics.mean}\nstd: ${metrics.std}\n${seedTimes(metrics.scores)}metrics: ${where}\nLog the experiment with "eval_id":"${metrics.eval_id}" and these numbers.\n`,
     stderr: warning,
     metrics,
   };

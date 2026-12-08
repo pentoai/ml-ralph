@@ -9,7 +9,16 @@ const MIRROR_ROOT = "/workspace/ml-ralph-mirror";
 const VENV = "/workspace/ml-ralph-venv";
 const EXEC_DIR = "/tmp/ml-ralph-exec";
 
-/** ml-ralph-run <token> <cwd> [KEY=VALUE...] -- <command...> */
+/** The line ml-ralph-run prints on stderr after the command: how much of the pod it used */
+export const POD_USAGE_PREFIX = "[pod-usage] ";
+
+/**
+ * ml-ralph-run <token> <cwd> [KEY=VALUE...] -- <command...>
+ *
+ * Samples the GPU (nvidia-smi) and the load average every 5 seconds while the
+ * command runs, then prints one POD_USAGE_PREFIX line of JSON on stderr, so
+ * an agent sees whether its code kept the GPU busy.
+ */
 const RUN = `#!/bin/bash
 token=$1; cwd=$2; shift 2
 envs=()
@@ -19,13 +28,26 @@ mkdir -p ${EXEC_DIR}
 cd "$cwd" || { echo "ml-ralph-run: no directory $cwd on the pod" >&2; exit 127; }
 export PATH=${VENV}/bin:$PATH
 for kv in "\${envs[@]}"; do export "$kv"; done
+usage=${EXEC_DIR}/$token.usage; : > "$usage"
+start=$(date +%s)
 setsid "$@" < /dev/null &
 child=$!
 echo $child > ${EXEC_DIR}/$token.pid
+( while sleep 5; do
+    g=$(nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null | head -1 | tr -d ' ')
+    echo "\${g:-,,},$(cut -d' ' -f1 /proc/loadavg)" >> "$usage"
+  done ) > /dev/null 2>&1 < /dev/null &
+sampler=$!
 trap 'kill -TERM -- -$child 2>/dev/null' TERM INT HUP
 wait $child; code=$?
 while kill -0 $child 2>/dev/null; do wait $child; code=$?; done
-rm -f ${EXEC_DIR}/$token.pid; touch ${EXEC_DIR}/last-active
+kill $sampler 2>/dev/null
+awk -F, -v wall=$(( $(date +%s) - start )) -v cpus="$(nproc)" '
+  $1 ~ /^[0-9.]+$/ { g++; u += $1; if ($1 > um) um = $1; if ($2 > mp) mp = $2; mt = $3 }
+  $4 ~ /^[0-9.]+$/ { c++; l += $4 }
+  END { printf "${POD_USAGE_PREFIX}{\\"wall_s\\":%d,\\"gpu_util_mean\\":%.1f,\\"gpu_util_max\\":%d,\\"gpu_mem_peak_mib\\":%d,\\"gpu_mem_total_mib\\":%d,\\"cpu_load_mean\\":%.1f,\\"vcpus\\":%d}\\n", wall, g ? u / g : 0, um, mp, mt, c ? l / c : 0, cpus }
+' "$usage" >&2
+rm -f "$usage" ${EXEC_DIR}/$token.pid; touch ${EXEC_DIR}/last-active
 exit $code
 `;
 

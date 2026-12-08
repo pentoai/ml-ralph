@@ -25,17 +25,37 @@ if (process.argv[2] === "log") {
   await exitWith(result);
 }
 
+// `eval|tune|job start --background ...` start the command detached and return at once
+if (process.argv.slice(3, 5).includes("--background")) {
+  const { backgroundRequest, startBackground } = await import(
+    "./infrastructure/ralph/background.ts"
+  );
+  const request = backgroundRequest(process.argv.slice(2));
+  if (request) await exitWith(await startBackground(request));
+}
+
 // Handle `eval` the same way: the runner scores the candidate, the agent only submits it
 if (process.argv[2] === "eval") {
   const { runEvalCommand } = await import("./infrastructure/ralph/index.ts");
+  const { finishBackground } = await import(
+    "./infrastructure/ralph/background.ts"
+  );
   const result = await runEvalCommand(process.argv.slice(3));
+  await finishBackground({
+    code: result.code,
+    ...(result.metrics ? { eval_id: result.metrics.eval_id } : {}),
+  });
   await exitWith(result);
 }
 
 // `tune` delegates a numeric sweep to Optuna; each trial is scored like `eval`
 if (process.argv[2] === "tune") {
   const { runTuneCommand } = await import("./infrastructure/ralph/index.ts");
+  const { finishBackground } = await import(
+    "./infrastructure/ralph/background.ts"
+  );
   const result = await runTuneCommand(process.argv.slice(3));
+  await finishBackground({ code: result.code });
   await exitWith(result);
 }
 
@@ -53,7 +73,11 @@ if (["resume", "unlock", "rekey"].includes(process.argv[2] ?? "")) {
 // `job list|stop|tail` are control commands, handled further down
 if (process.argv[2] === "job" && process.argv[3] === "start") {
   const { runJobCommand } = await import("./infrastructure/ralph/index.ts");
+  const { finishBackground } = await import(
+    "./infrastructure/ralph/background.ts"
+  );
   const result = await runJobCommand(process.argv.slice(3));
+  await finishBackground({ code: result.code });
   await exitWith(result);
 }
 
@@ -126,9 +150,10 @@ Integrate:
 
 Used by the run's agent:
   ml-ralph log <type> '<json>'    Validate an event and append it to .ml-ralph/log.jsonl
-  ml-ralph eval <path>            Score a candidate with the locked evaluate.py
-  ml-ralph tune --space space.json --trials N [--sampler tpe|cmaes] --command "<cmd with {param}>"
-  ml-ralph job start [--gpus <n>] [--est-minutes <n> --hypothesis-id <id>] <cmd>
+  ml-ralph eval [--background] <path>   Score a candidate with the locked evaluate.py
+  ml-ralph tune [--background] --space space.json --trials N [--sampler tpe|cmaes] --command "<cmd with {param}>"
+  ml-ralph job start [--background] [--gpus <n>] [--est-minutes <n> --hypothesis-id <id>] <cmd>
+                                  --background: return at once; the runner wakes the agent when it ends
 
 Eval lock and bench:
   ml-ralph resume [path]          Restore the eval lock files from the user-level store

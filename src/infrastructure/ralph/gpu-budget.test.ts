@@ -16,7 +16,7 @@ import {
   readRecordedBudget,
   writeRunId,
 } from "./budget.ts";
-import { readGpuHours, writeGpuJob } from "./gpu-hours.ts";
+import { readGpuHours, readGpuSpend, writeGpuJob } from "./gpu-hours.ts";
 import { readActiveJobs, runJobCommand } from "./jobs.ts";
 import { RalphRunner, type RunCompleteReason } from "./runner.ts";
 
@@ -195,6 +195,20 @@ describe("usage", () => {
       2 + 4 * 0.5 + 1,
       5,
     );
+    // A RunPod lease adds its price; jobs without one cost nothing here
+    await writeGpuJob(dir, {
+      ...base,
+      job_id: "pod",
+      gpus: 1,
+      started_at: now - 2 * HOUR,
+      ended_at: now,
+      usd_per_hr: 0.59,
+      kind: "eval",
+    });
+    const spend = await readGpuSpend(dir, "r", now, alive);
+    expect(spend.gpuHours).toBeCloseTo(2 + 2 + 5 + 2, 5);
+    expect(spend.podUsd).toBeCloseTo(1.18, 5);
+    expect(await readGpuSpend(dir, null)).toEqual({ gpuHours: 0, podUsd: 0 });
   });
 
   test("survives a runner restart: the header reads it from the ledger", async () => {

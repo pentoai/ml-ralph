@@ -91,6 +91,10 @@ test.skipIf(!Bun.which("setsid"))(
       { env: { ...process.env, EXEC: exec }, stdout: "pipe", stderr: "pipe" },
     );
     expect(r.exitCode).toBe(4);
+    // No GPU here: the usage line still comes, with zeros for the GPU
+    expect(r.stderr.toString()).toMatch(
+      /^\[pod-usage\] \{"wall_s":\d+,"gpu_util_mean":0\.0,"gpu_util_max":0,"gpu_mem_peak_mib":0,"gpu_mem_total_mib":0,"cpu_load_mean":[\d.]+,"vcpus":\d+\}\n$/m,
+    );
     const out = r.stdout.toString();
     expect(out).toContain("hi there from");
     expect(out).toContain("tok.pid");
