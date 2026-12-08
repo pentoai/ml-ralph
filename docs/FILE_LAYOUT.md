@@ -95,9 +95,9 @@ Only with `--workers 2`, and only while a run is going. Each is a git worktree o
 
 The runner's copy of the lock, outside the project and keyed by a hash of the project's real path (`$XDG_CONFIG_HOME` is honoured). It holds `project_path`, `locked_at` and the two hashes, and is what the gate and the tamper check trust. `ml-ralph init --force` does not touch it; `ml-ralph unlock` removes it; `ml-ralph rekey <old-path>` moves it after the project directory moved. See the lock store in `ARCHITECTURE.md`.
 
-### `~/.config/ml-ralph/records/<id>/`: `incumbent.json`, `baseline.json`, `evals/`
+### `~/.config/ml-ralph/records/<id>/`: `incumbent.json`, `baseline.json`, `evals/`, `verifier/`
 
-Written by the runner only, outside the project and keyed like the lock store (layout and key in [DATA_MODELS.md](./DATA_MODELS.md#runner-records)); see the promotion gate in [ARCHITECTURE.md](./ARCHITECTURE.md#promotion-gate-infrastructureralphpromotionts). Copies of these files under `.ml-ralph/` (where they lived before) are ignored.
+Written by the runner only, outside the project and keyed like the lock store (layout and key in [DATA_MODELS.md](./DATA_MODELS.md#runner-records)); see the promotion gate in [ARCHITECTURE.md](./ARCHITECTURE.md#promotion-gate-infrastructureralphpromotionts). `verifier/<verifier_id>.json` holds each verifier run's per-check results and full output; the project only gets the verdict and a coded reason. Copies of these files under `.ml-ralph/` (where they lived before, including `.ml-ralph/verifier/`) are ignored.
 
 ```json
 {

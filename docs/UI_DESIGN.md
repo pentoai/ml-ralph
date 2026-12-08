@@ -19,7 +19,7 @@ ml-ralph has three surfaces over one set of operations (`src/infrastructure/cont
 │ auc (max)  baseline 0.81  target ││ 10:02 = phase: EXECUTE training model          │
 │ Incumbent  0.8731 ± 0.004 abc123 ││ 10:02 * hypothesis: H-3: more trees help       │
 │ Experiments 5  (1 unverified)    ││ 10:09 # eval: preds.csv scored 0.8731 +/- 0.004│
-│                                  ││ 10:10 v verifier_verdict: approve - ...        │
+│                                  ││ 10:10 v verifier_verdict: approve - checks_pa… │
 │ Evals (newest first)             ││ 10:10 ^ promotion: promoted: mean 0.8731 vs ...│
 │ ★ 0.8731 ± 0.004  abc1234  gbm   ││                                                │
 │   0.8502 ± 0.006  9f2e1aa  rf    ││                                                │
@@ -36,7 +36,7 @@ ml-ralph has three surfaces over one set of operations (`src/infrastructure/cont
 ```
 
 - **Header**: project, budget against the caps; run state (`○ idle`, `● running`, `■ paused`, `○ ended: <reason>`), iteration, the agent's phase, queued hints, and the iteration limit for the next run.
-- **Left, top**: the results, or the **setup checklist** (each item with its fix) while the project is not ready and no run is active.
+- **Left, top**: the results, then `Verifier checks (newest first)`: the last five verifier runs with `leakage`, `protocol_change` and `rubrics` marked `✓`, `✗` or `?` and the verifier's own reason, read from the records store outside the project (the log has only the verdict and a code). Or the **setup checklist** (each item with its fix) while the project is not ready and no run is active.
 - **Left, bottom**: training jobs, with a selection.
 - **Right**: the research log (`log.jsonl`, without budget bookkeeping), the agent's raw output (`o`), or the selected job's log (`w`). Each shows the newest lines that fit.
 

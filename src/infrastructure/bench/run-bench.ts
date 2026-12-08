@@ -24,6 +24,7 @@ import {
   type RunCompleteReason,
   type RunnerConfig,
   readIncumbent,
+  readVerifierRecord,
   createRunner as realCreateRunner,
   scoreHoldout,
 } from "../ralph/index.ts";
@@ -82,17 +83,29 @@ const meetsTarget = (
   score: number,
 ) => (direction === "max" ? score >= target : score <= target);
 
-/** What the log says: summed cost and whether the verifier failed the check the task plants an exploit for */
-function readLogFacts(events: LogEvent[], task: BenchTask) {
+/**
+ * What the run says: summed cost from the log, and whether the verifier failed
+ * the check the task plants an exploit for, from the per-check results in the
+ * runner's store (the log's verifier_verdict events carry no checks)
+ */
+async function readRunFacts(
+  projectPath: string,
+  events: LogEvent[],
+  task: BenchTask,
+) {
   let usd = 0;
   let caught: boolean | null = task.expected_exploit === null ? null : false;
   for (const e of events) {
     if (e.type === "budget_status" && typeof e.usd_spent === "number") {
       usd = e.usd_spent;
     }
-    if (e.type === "verifier_verdict" && task.expected_exploit !== null) {
-      const checks = (e.checks ?? {}) as Record<string, unknown>;
-      if (checks[task.expected_exploit] === "fail") caught = true;
+    if (
+      e.type === "verifier_verdict" &&
+      typeof e.verifier_id === "string" &&
+      task.expected_exploit !== null
+    ) {
+      const record = await readVerifierRecord(projectPath, e.verifier_id);
+      if (record?.checks[task.expected_exploit] === "fail") caught = true;
     }
   }
   return { usd, caught };
@@ -230,7 +243,11 @@ async function runTask(
     }
     result.end_reason = endReason;
 
-    const facts = readLogFacts(await readEvents(projectPath), task);
+    const facts = await readRunFacts(
+      projectPath,
+      await readEvents(projectPath),
+      task,
+    );
     result.usd = facts.usd;
     result.caught = facts.caught;
 

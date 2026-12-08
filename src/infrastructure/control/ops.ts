@@ -38,6 +38,7 @@ import { readIncumbent } from "../ralph/promotion.ts";
 import { REPORTS_DIR } from "../ralph/report.ts";
 import { RalphRunner } from "../ralph/runner.ts";
 import type { RalphEvent } from "../ralph/templates.ts";
+import { isLegacyVerifierEvent } from "../ralph/verifier-records.ts";
 import { parseWorkers } from "../ralph/workers.ts";
 import {
   daemonLogPath,
@@ -643,12 +644,17 @@ export async function getResults(
   };
 }
 
-/** The last `limit` events of log.jsonl, optionally only some types */
+/**
+ * The last `limit` events of log.jsonl, optionally only some types.
+ * verifier_verdict events from before the records store are left out.
+ */
 export async function readEvents(
   projectPath: string,
   options: { limit?: number; types?: string[] } = {},
 ): Promise<RalphEvent[]> {
-  const all = await readLogFile(projectPath);
+  const all = (await readLogFile(projectPath)).filter(
+    (e) => !isLegacyVerifierEvent(e as unknown as Record<string, unknown>),
+  );
   const wanted = options.types?.length ? new Set(options.types) : null;
   const filtered = wanted ? all.filter((e) => wanted.has(e.type)) : all;
   return filtered.slice(-Math.max(1, options.limit ?? 30));

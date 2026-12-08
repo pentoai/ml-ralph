@@ -6,6 +6,7 @@
  */
 
 import { join } from "node:path";
+import { isLegacyVerifierEvent } from "./verifier-records.ts";
 
 const CONCLUSIONS_FILE = ".ml-ralph/conclusions.md";
 export const MAX_CONCLUSIONS_WORDS = 300;
@@ -84,7 +85,12 @@ export async function buildContextPrompt(
     readLogLines(projectPath),
     readRecentEventsCount(projectPath),
   ]);
-  const recent = (count > 0 ? lines.slice(-count) : []).map((l) =>
+  // Verdict events from before the records store carry per-check results: never inlined
+  const current = lines.filter((l) => {
+    const event = parseEvent(l);
+    return !(event && isLegacyVerifierEvent(event));
+  });
+  const recent = (count > 0 ? current.slice(-count) : []).map((l) =>
     l.length > MAX_EVENT_CHARS ? `${l.slice(0, MAX_EVENT_CHARS)}...` : l,
   );
   return `

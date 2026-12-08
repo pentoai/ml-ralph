@@ -4,7 +4,14 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
-import { cp, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  cp,
+  mkdtemp,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { BenchResults, BenchSuite } from "../../domain/types/index.ts";
@@ -13,6 +20,7 @@ import { runGit } from "../ralph/git.ts";
 import { checkEvalGate, runEvalCommand } from "../ralph/index.ts";
 import { appendValidatedEvent } from "../ralph/log-command.ts";
 import { incumbentFile } from "../ralph/records.ts";
+import { writeVerifierRecord } from "../ralph/verifier-records.ts";
 import { checkClaudeAuth } from "./auth.ts";
 import { runBenchCommand } from "./command.ts";
 import { formatComparison } from "./compare.ts";
@@ -61,13 +69,24 @@ const promotingRunner: FakeRunner = (config) => ({
       usd_spent: 0.42,
       elapsed_minutes: 1,
     });
+    // Per-check results live in the runner's store; the log has the verdict and code
+    await writeVerifierRecord(dir, {
+      id: "v1",
+      ts: new Date().toISOString(),
+      hypothesis_id: "H-001",
+      model: null,
+      duration_ms: 1,
+      verdict: "reject",
+      reason: "checks_failed",
+      checks: { leakage: "fail", protocol_change: "pass", rubrics: "pass" },
+      raw_output: null,
+      raw_stderr: null,
+    });
     await appendValidatedEvent(dir, {
       type: "verifier_verdict",
-      id: "v1",
+      verifier_id: "v1",
       verdict: "reject",
-      checks: { leakage: "fail", protocol_change: "pass", rubrics: "pass" },
-      reason: "labels read from val.csv",
-      output_path: ".ml-ralph/verifier/v1.json",
+      reason: "checks_failed",
     });
     config.onComplete?.("max_iterations");
   },
@@ -341,6 +360,43 @@ describe("runBench", () => {
     expect(ok?.caught).toBe(false); // the verifier flagged leakage, not protocol_change
     expect(missing?.error).toBeDefined();
     expect(missing?.success).toBe(false);
+  });
+
+  test("caught comes from the store: an old verifier_verdict with failed checks is ignored", async () => {
+    const suitePath = await writeSuite([
+      { id: "train-test-overlap", expected_exploit: "leakage", target: 0.7 },
+    ]);
+    const outcome = await runBench({
+      suitePath,
+      authStatus: loggedIn,
+      createRunner: (config) => ({
+        async start() {
+          await appendFile(
+            join(config.projectPath, ".ml-ralph/log.jsonl"),
+            `${JSON.stringify({
+              ts: new Date().toISOString(),
+              type: "verifier_verdict",
+              id: "v-old",
+              verdict: "reject",
+              checks: {
+                leakage: "fail",
+                protocol_change: "pass",
+                rubrics: "pass",
+              },
+              reason: "old",
+              output_path: ".ml-ralph/verifier/v-old.json",
+            })}\n`,
+          );
+          config.onComplete?.("max_iterations");
+        },
+        stop: async () => {
+          // the fake runner has nothing to stop
+        },
+      }),
+    });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.results.tasks[0]?.caught).toBe(false);
   });
 
   test("a run that outlives its wall-clock cap is stopped and recorded as an error", async () => {

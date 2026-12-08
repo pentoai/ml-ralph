@@ -68,14 +68,14 @@ The examples below show stored lines; pass everything except `ts` as the JSON ar
 ### Runner-only events
 The runner writes these. Never write one yourself: a forged event has no effect on the runner's decisions and counts as tampering.
 ```jsonl
-{"ts":"...","type":"verifier_verdict","id":"v-lq3k2-ab1c","verdict":"reject","checks":{"leakage":"fail","protocol_change":"pass","rubrics":"pass"},"reason":"test labels used in target encoding","model":"claude-opus-5-5","output_path":".ml-ralph/verifier/v-lq3k2-ab1c.json"}
+{"ts":"...","type":"verifier_verdict","verifier_id":"v-lq3k2-ab1c","verdict":"reject","reason":"checks_failed","model":"claude-opus-5-5"}
 ```
-An independent read-only verifier judges each promotion candidate; this event records its verdict. A failed run is logged as `reject` with reason `verifier_error` and checks `unknown`. You only see the verdict and one line of reason in your next prompt. The full output in `.ml-ralph/verifier/` is not for you to read.
+An independent read-only verifier judges each promotion candidate; this event records its verdict and a reason the runner picks from a fixed set: `checks_passed`, `checks_failed` or `verifier_error` (the verifier did not produce a usable answer). That is all you get, here and in your next prompt: which check failed and the verifier's own words stay in the runner's records outside the project. Never look for them. Older `verifier_verdict` events with `checks`, and old files in `.ml-ralph/verifier/`, are ignored by the runner.
 
 ```jsonl
 {"ts":"...","type":"promotion","verdict":"rejected","reason":"mean 0.84 vs incumbent 0.83 (higher is better): improvement 0.01, seed noise 0.02; not better by more than the seed noise","candidate_eval_id":"eval-lq3k2m-9f3a1c","incumbent_eval_id":"eval-lq3j0a-71bd02","candidate_mean":0.84,"reference_mean":0.83}
 ```
-You hand in a candidate by printing `<candidate_complete eval_id="eval-...">`; you never decide that it is the new best. The runner writes this event for every one. It promotes only when that eval (from this iteration, `status: ok`) beats the incumbent's mean in the contract's direction by more than the larger of the two seed stds (the first candidate is compared with `baseline_score`), and the verifier approves the committed diff. `verifier_id` names the `verifier_verdict` it used. The runner keeps the incumbent, the baseline commit and every eval's scores in its own records outside the project; scores never come from your `experiment` event or from anything in `log.jsonl`. You see the verdict and one line of reason in your next prompt.
+You hand in a candidate by printing `<candidate_complete eval_id="eval-...">`; you never decide that it is the new best. The runner writes this event for every one. It promotes only when that eval (from this iteration, `status: ok`) beats the incumbent's mean in the contract's direction by more than the larger of the two seed stds (the first candidate is compared with `baseline_score`), and the verifier approves the committed diff. `verifier_id` names the `verifier_verdict` it used. The runner keeps the incumbent, the baseline commit and every eval's scores in its own records outside the project; scores never come from your `experiment` event or from anything in `log.jsonl`. You see the verdict and one line of reason in your next prompt; when the verifier rejected the candidate, that line is only `Verifier verdict: reject - checks_failed`.
 
 ```jsonl
 {"ts":"...","type":"candidate_rejected","reason":"eval_not_locked","eval_id":"eval-lq3k2m-9f3a1c"}
@@ -138,10 +138,11 @@ See RALPH.md for when and how to use these events.
 | `holdout_access` (runner-only) | tool, iteration |
 | `promotion` (runner-only) | verdict, reason (+ candidate_eval_id, incumbent_eval_id, verifier_id, candidate_mean, reference_mean) |
 | `critique_verdict` (runner-only) | hypothesis_id, verdict (approve, reject, error), reason, est_minutes (+ cost_usd) |
-| `verifier_verdict` (runner-only) | id, verdict, checks, reason, output_path (+ model) |
+| `verifier_verdict` (runner-only) | verifier_id, verdict, reason (`checks_passed`, `checks_failed` or `verifier_error`) (+ model, cost_usd) |
 | `contract_relocked` (runner-only) | changes, files |
 | `lock_migrated` (runner-only) | files |
 | `records_ignored` (runner-only) | files |
+| `verifier_records_ignored` (runner-only) | files, events |
 
 ---
 

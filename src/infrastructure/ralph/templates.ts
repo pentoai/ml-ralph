@@ -891,7 +891,7 @@ The runner promotes the candidate only if all of these hold:
 - the independent verifier approves the diff against the incumbent (or against the starting commit for the first candidate);
 - its mean beats the incumbent's mean in the contract's \`direction\` by more than the larger of the two seed stds. The first candidate is compared with \`baseline_score\`.
 
-Either way the runner logs a \`promotion\` event and your next prompt tells you the verdict and one line of reason. That is all the feedback you get: do not read \`.ml-ralph/verifier/\`, and never write \`promotion\` or \`eval\` events yourself. The runner keeps the incumbent, the baseline commit and every eval's scores outside the project; never look for them or write there.
+Either way the runner logs a \`promotion\` event and your next prompt tells you the verdict and one line of reason. When the verifier rejects, that line is only a code (\`checks_failed\` or \`verifier_error\`): which check failed is not shared, so fix the candidate by re-checking it against every rubric and the contract, not by guessing at the verifier. Never write \`promotion\` or \`eval\` events yourself. The runner keeps the incumbent, the baseline commit, every eval's scores and the verifier's per-check results outside the project; never look for them or write there.
 
 **Nothing you output ends the run.** The runner decides when it is over.
 
@@ -1296,21 +1296,20 @@ export interface CritiqueVerdictEvent extends BaseEvent {
   cost_usd?: number;
 }
 
-/** Written by the runner (never the agent) after each independent verifier run */
+/**
+ * Written by the runner (never the agent) after each independent verifier run.
+ * Per-check results and the verifier's own text live only in the runner's
+ * store outside the project, under verifier/<verifier_id>.json.
+ */
 export interface VerifierVerdictEvent extends BaseEvent {
   type: "verifier_verdict";
-  id: string;
+  verifier_id: string;
   verdict: "approve" | "reject";
-  /** "unknown" when the verifier failed to produce a usable answer */
-  checks: Record<
-    "leakage" | "protocol_change" | "rubrics",
-    "pass" | "fail" | "unknown"
-  >;
-  reason: string;
+  /** Coded by the runner: checks_passed, checks_failed or verifier_error */
+  reason: "checks_passed" | "checks_failed" | "verifier_error";
   model?: string;
   /** total_cost_usd the verifier session reported; counted against max_usd */
   cost_usd?: number;
-  output_path: string;
 }
 
 /** Written by the runner (never the agent) after it judges a `<candidate_complete>` */
@@ -1492,6 +1491,15 @@ interface RecordsIgnoredEvent extends BaseEvent {
   files: string[];
 }
 
+/** Written by the runner (never the agent), once, when the project still has verifier output from before the records store; it is ignored, not read */
+interface VerifierRecordsIgnoredEvent extends BaseEvent {
+  type: "verifier_records_ignored";
+  /** .ml-ralph/verifier when it held files; empty when only old events were found */
+  files: string[];
+  /** Old verifier_verdict events in log.jsonl that carry per-check results */
+  events: number;
+}
+
 export interface LearningEvent extends BaseEvent {
   type: "learning";
   insight: string;
@@ -1618,6 +1626,7 @@ export type RalphEvent =
   | ContractRelockedEvent
   | LockMigratedEvent
   | RecordsIgnoredEvent
+  | VerifierRecordsIgnoredEvent
   | JobStoppedEvent
   | StrategicRetreatEvent
   | PrdUpdatedEvent

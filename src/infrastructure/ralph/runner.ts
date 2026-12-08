@@ -101,6 +101,7 @@ import {
   waitUntil,
 } from "./usage-limit.ts";
 import { verifyCandidate } from "./verifier.ts";
+import { takeIgnoredLegacyVerifier } from "./verifier-records.ts";
 import {
   checkWorktreeSupport,
   cleanStaleWorktrees,
@@ -1022,14 +1023,22 @@ export class RalphRunner {
 
   /** A cap was reached: log it and end the run. The claude session, if still alive, is already killed */
   /**
-   * At the first iteration: name any promotion records left in the project
-   * from before the records store (ignored, never migrated: the agent could
-   * have forged them), then record the baseline commit in the store once.
+   * At the first iteration: name any promotion records and verifier output
+   * left in the project from before the records store (ignored, never
+   * migrated: the agent could have forged them or read the checks), then
+   * record the baseline commit in the store once.
    */
   private async recordRunBaseline(): Promise<void> {
     const ignored = await takeIgnoredLegacyRecords(this.config.projectPath);
     if (ignored.length > 0) {
       await this.appendLogEvent({ type: "records_ignored", files: ignored });
+    }
+    const verifier = await takeIgnoredLegacyVerifier(this.config.projectPath);
+    if (verifier) {
+      await this.appendLogEvent({
+        type: "verifier_records_ignored",
+        ...verifier,
+      });
     }
     await recordBaselineRef(
       this.config.projectPath,
@@ -1249,7 +1258,7 @@ export class RalphRunner {
       if (verdict.verdict !== "approve") {
         return await rejected(
           "verifier_rejected",
-          oneLine(verdict.reason),
+          `the independent verifier rejected the candidate (${verdict.reason})`,
           verdict.id,
         );
       }

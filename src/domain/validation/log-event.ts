@@ -218,6 +218,10 @@ export const LOG_EVENT_SCHEMAS: Record<string, LogEventSchema> = {
     runnerOnly: true,
     fields: { files: strings(true) },
   },
+  verifier_records_ignored: {
+    runnerOnly: true,
+    fields: { files: strings(), events: num },
+  },
   eval: {
     runnerOnly: true,
     fields: {
@@ -390,20 +394,9 @@ export const LOG_EVENT_SCHEMAS: Record<string, LogEventSchema> = {
   verifier_verdict: {
     runnerOnly: true,
     fields: {
-      id: str,
+      verifier_id: str,
       verdict: oneOf("approve", "reject"),
-      checks: {
-        spec: {
-          kind: "object",
-          fields: {
-            leakage: oneOf("pass", "fail", "unknown"),
-            protocol_change: oneOf("pass", "fail", "unknown"),
-            rubrics: oneOf("pass", "fail", "unknown"),
-          },
-        },
-      },
-      reason: str,
-      output_path: str,
+      reason: oneOf("checks_passed", "checks_failed", "verifier_error"),
       cost_usd: optional(num),
       model: optional(str),
     },

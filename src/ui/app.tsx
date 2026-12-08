@@ -23,6 +23,10 @@ import {
   tailJob,
 } from "../infrastructure/control/ops.ts";
 import type { OutputLine } from "../infrastructure/control/run-store.ts";
+import {
+  readVerifierRecords,
+  type VerifierRecord,
+} from "../infrastructure/ralph/index.ts";
 import type { RalphEvent } from "../infrastructure/ralph/templates.ts";
 import { Box, Text, useApp, useInput } from "./ink.tsx";
 import { colors } from "./theme/colors.ts";
@@ -38,6 +42,7 @@ import {
   resultLines,
   runBadge,
   setupLines,
+  verifierLines,
 } from "./view.ts";
 
 const POLL_MS = 1500;
@@ -54,6 +59,8 @@ interface Snapshot {
   events: RalphEvent[];
   output: OutputLine[];
   jobs: JobView[];
+  /** Per-check verifier results, from the runner's store outside the project */
+  verifications: VerifierRecord[];
 }
 
 type Mode =
@@ -126,6 +133,20 @@ function Panel({
   );
 }
 
+/** Everything the panels show, read in one go */
+async function loadSnapshot(projectPath: string): Promise<Snapshot> {
+  const [status, results, events, output, jobs, verifications] =
+    await Promise.all([
+      getStatus(projectPath),
+      getResults(projectPath, 12),
+      readEvents(projectPath, { limit: 200 }),
+      readOutput(projectPath, 200),
+      listJobs(projectPath),
+      readVerifierRecords(projectPath, 5),
+    ]);
+  return { status, results, events, output, jobs, verifications };
+}
+
 export function App({ projectPath, workers, sandbox }: AppProps) {
   const { exit } = useApp();
   const { width, height } = useTerminalDimensions();
@@ -135,6 +156,7 @@ export function App({ projectPath, workers, sandbox }: AppProps) {
     events: [],
     output: [],
     jobs: [],
+    verifications: [],
   });
   const [mode, setMode] = useState<Mode>({ kind: "normal" });
   const [view, setView] = useState<"activity" | "output" | "job">("activity");
@@ -149,14 +171,7 @@ export function App({ projectPath, workers, sandbox }: AppProps) {
     if (refreshing.current) return;
     refreshing.current = true;
     try {
-      const [status, results, events, output, jobs] = await Promise.all([
-        getStatus(projectPath),
-        getResults(projectPath, 12),
-        readEvents(projectPath, { limit: 200 }),
-        readOutput(projectPath, 200),
-        listJobs(projectPath),
-      ]);
-      setSnap({ status, results, events, output, jobs });
+      setSnap(await loadSnapshot(projectPath));
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
     } finally {
@@ -385,7 +400,10 @@ export function App({ projectPath, workers, sandbox }: AppProps) {
               lines={
                 showSetup && status
                   ? setupLines(status)
-                  : resultLines(snap.results)
+                  : [
+                      ...resultLines(snap.results),
+                      ...verifierLines(snap.verifications),
+                    ]
               }
               height={leftBody}
               width={leftText}

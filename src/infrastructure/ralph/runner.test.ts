@@ -709,12 +709,6 @@ describe("RalphRunner completion gate", () => {
       const id = `v-${verifierCalls.length}`;
       const common = {
         id,
-        checks: {
-          leakage: "pass",
-          protocol_change: "pass",
-          rubrics: "pass",
-        } as const,
-        outputPath: `.ml-ralph/verifier/${id}.json`,
       };
       if (answer === "error") {
         return {
@@ -729,7 +723,7 @@ describe("RalphRunner completion gate", () => {
       return {
         ...common,
         verdict: approve ? "approve" : "reject",
-        reason: approve ? "looks fine" : "test labels used in training",
+        reason: approve ? "checks_passed" : "checks_failed",
         feedback: `Verifier verdict: ${answer}`,
       };
     },
@@ -934,7 +928,7 @@ describe("RalphRunner completion gate", () => {
     expect(completions).toEqual(["max_iterations"]);
   });
 
-  test("verifier reject: logged, only the verdict and one line reach the next prompt, holdout untouched", async () => {
+  test("verifier reject: logged, only the verdict and a coded reason reach the next prompt, holdout untouched", async () => {
     verifierScript = ["approve", "reject"];
     const { runner, completions } = await run([0.91]);
     expect(holdoutCalls).toEqual([]);
@@ -943,7 +937,10 @@ describe("RalphRunner completion gate", () => {
     const [event] = await logEvents("completion_rejected");
     expect(event).toMatchObject({ reason: "verifier_rejected" });
     expect(runner.prompts[1]).toContain("rejected (verifier_rejected)");
-    expect(runner.prompts[1]).toContain("test labels used in training");
+    expect(runner.prompts[1]).toContain("(checks_failed)");
+    expect(event?.detail).toBe(
+      "the independent verifier rejected the candidate (checks_failed)",
+    );
     expect(runner.prompts[2]).not.toContain("rejected (verifier_rejected)");
     expect(await logEvents("run_complete")).toEqual([]);
   });

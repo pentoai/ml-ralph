@@ -23,3 +23,9 @@ export type {
 export { createRunner, RalphRunner } from "./runner.ts";
 
 export { runTuneCommand } from "./tune-command.ts";
+
+export type { VerifierRecord } from "./verifier-records.ts";
+export {
+  readVerifierRecord,
+  readVerifierRecords,
+} from "./verifier-records.ts";

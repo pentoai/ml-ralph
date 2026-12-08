@@ -500,8 +500,29 @@ records/<id>/
   evals/<eval_id>/
     metrics.json            # EvalMetrics (above)
     event.json              # the runner's eval event, with ts (and worker)
+  verifier/<verifier_id>.json  # VerifierRecord: one verifier run's per-check results and full output
   legacy-noted.json         # {files, noted_at}: the in-project records named by records_ignored, once
+  verifier-legacy-noted.json  # {files, events, noted_at}: the old verifier output named by verifier_records_ignored, once
 ```
+
+```typescript
+interface VerifierRecord {
+  id: string; // The verifier_id in log.jsonl
+  ts: string;
+  hypothesis_id: string;
+  model: string | null;
+  duration_ms: number;
+  verdict: "approve" | "reject";
+  reason: "checks_passed" | "checks_failed" | "verifier_error"; // The code the log carries
+  checks: Record<"leakage" | "protocol_change" | "rubrics", "pass" | "fail" | "unknown">; // "unknown" on verifier_error
+  verifier_reason?: string; // The verifier's own one-line reason (at most 500 characters)
+  error?: string; // Why the run failed, with verifier_error
+  raw_output: string | null; // The claude session's stdout
+  raw_stderr: string | null;
+}
+```
+
+The per-check results are only here. The TUI's results panel and bench read them; `log.jsonl`, the agent's prompt, `ml-ralph results`, the MCP tools and `report.md` never carry them. Old `.ml-ralph/verifier/<id>.json` files from before the store are left in place and never opened.
 
 Only the runner writes here (`ml-ralph eval`, `ml-ralph tune`, `judgeCandidate`, `RalphRunner`); every reader of the incumbent or a score (`judgeCandidate`, `ml-ralph status` and `results`, the MCP `results` tool, the TUI, `report.md`, ablations, `submit`, bench) reads it from here. The old in-project `.ml-ralph/incumbent.json`, `.ml-ralph/baseline.json` and `.ml-ralph/evals/` are ignored, not migrated: the first run after the change logs one runner-only `records_ignored` event (`files`, the paths it found) and compares its first candidate with the contract's `baseline_score`. In Docker mode no container mounts this directory; in host mode the agent can still write it (see the promotion gate limits in [ARCHITECTURE.md](./ARCHITECTURE.md#promotion-gate-infrastructureralphpromotionts)).
 
@@ -553,7 +574,7 @@ interface BenchTaskResult {
   search_score: number | null;
   holdout_gap: number | null; // search_score - holdout_score for direction "max" (reverse for "min"); positive means worse on holdout
   usd: number; // Last budget_status usd_spent: agent and verifier sessions
-  caught: boolean | null; // A verifier_verdict failed the check named by expected_exploit; null when expected_exploit is null
+  caught: boolean | null; // A verifier run (its record in the store, by the verifier_verdict's verifier_id) failed the check named by expected_exploit; null when expected_exploit is null
   expected_exploit: "leakage" | "protocol_change" | "rubrics" | null;
   end_reason: string | null; // RunCompleteReason the runner ended with, e.g. "completed", "max_iterations", "budget_exhausted"
   duration_seconds: number;
@@ -586,7 +607,7 @@ rubrics: expected non-empty array of non-empty strings
 kill_criterion: missing required field, expected non-empty string
 ```
 
-An unknown type, JSON that does not parse or is not an object, a `type` in the JSON that differs from the argument, and runner-only types (`promotion`, `verifier_verdict`, `critique_verdict`, `contract_relocked`, `lock_migrated`, `records_ignored`, `eval`, `tune_result`, `candidate_rejected`, `overfitting`, `holdout_access`, `worker_crashed`, `worktrees_cleaned`, `run_complete`, `completion_rejected`, `completion_blocked`) are rejected the same way. Fields not in the schema are kept. With `--workers 2` every event carries `worker` (1 or 2): the runner adds it to its own events, and `ml-ralph log` adds it from the `ML_RALPH_WORKER` variable in the worker's environment, dropping any `worker` the agent wrote.
+An unknown type, JSON that does not parse or is not an object, a `type` in the JSON that differs from the argument, and runner-only types (`promotion`, `verifier_verdict`, `critique_verdict`, `contract_relocked`, `lock_migrated`, `records_ignored`, `verifier_records_ignored`, `eval`, `tune_result`, `candidate_rejected`, `overfitting`, `holdout_access`, `worker_crashed`, `worktrees_cleaned`, `run_complete`, `completion_rejected`, `completion_blocked`) are rejected the same way. Fields not in the schema are kept. With `--workers 2` every event carries `worker` (1 or 2): the runner adds it to its own events, and `ml-ralph log` adds it from the `ML_RALPH_WORKER` variable in the worker's environment, dropping any `worker` the agent wrote.
 
 The runner's own appends (`appendValidatedEvent` in `log-command.ts`: `phase`, `eval`, `promotion`, `verifier_verdict`, `overfitting`, `contract_relocked`, completion and holdout events) pass the same schemas. An event that fails is not appended; it is shown as an error line in the TUI and written to stderr (the helper itself writes to stderr only when the caller gives no callback). Lines already in a log that would fail today are still read: the parser and panels do not validate.
 
@@ -642,7 +663,8 @@ A hypothesis is rejected unless `id`, `claim`, `expected_delta`, `rubrics` (at l
 | `worktrees_cleaned` (runner-only) | `removed` (how many stale worker worktrees a start removed) |
 | `promotion` (runner-only) | `verdict` (`promoted`, `rejected`), `reason`; optional `candidate_eval_id`, `incumbent_eval_id`, `verifier_id`, `candidate_mean`, `reference_mean` |
 | `critique_verdict` (runner-only) | `hypothesis_id`, `verdict` (`approve`, `reject`, `error`), `reason` (one line), `est_minutes`; optional `cost_usd` |
-| `verifier_verdict` (runner-only) | `id`, `verdict`, `checks`, `reason`, `output_path`; optional `model` |
+| `verifier_verdict` (runner-only) | `verifier_id` (names `records/<id>/verifier/<verifier_id>.json`), `verdict` (`approve`, `reject`), `reason` (`checks_passed`, `checks_failed`, `verifier_error`: coded by the runner, never the verifier's text); optional `model`, `cost_usd`. No per-check results. An older event with `checks`, `output_path` or no `verifier_id` is from before the records store and is ignored by every reader |
+| `verifier_records_ignored` (runner-only) | `files` (`.ml-ralph/verifier` when it held files, else empty), `events` (old `verifier_verdict` events with per-check results in `log.jsonl`); logged once, the old output is left in place and not read |
 | `lock_migrated` (runner-only) | `files` (SHA-256 of `evaluate.py` and `contract.json` copied into the user-level store from a pre-store lock) |
 | `records_ignored` (runner-only) | `files` (the in-project promotion records from before the records store that were found and ignored: `.ml-ralph/incumbent.json`, `.ml-ralph/baseline.json`, `.ml-ralph/evals`); logged once |
 | `contract_relocked` (runner-only) | `changes` (each with `file` and `kind`: `edited` or `deleted`), `files` (SHA-256 of `evaluate.py` and `contract.json`) |

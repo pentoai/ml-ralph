@@ -72,16 +72,10 @@ const deps = (): Partial<PromotionDeps> => ({
     return {
       id: `v-${verifierCalls.length}`,
       verdict: approve ? "approve" : "reject",
-      checks: {
-        leakage: approve ? "pass" : "fail",
-        protocol_change: "pass",
-        rubrics: "pass",
-      },
-      reason: approve ? "looks fine" : "test labels used in training",
-      outputPath: `.ml-ralph/verifier/v-${verifierCalls.length}.json`,
+      reason: approve ? "checks_passed" : "checks_failed",
       ...(verifierCost !== undefined ? { costUsd: verifierCost } : {}),
       feedback: approve
-        ? "Verifier verdict: approve - looks fine"
+        ? "Verifier verdict: approve - checks_passed"
         : "Verifier verdict: reject - test labels used in training",
     };
   },
