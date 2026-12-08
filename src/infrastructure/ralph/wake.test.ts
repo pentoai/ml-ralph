@@ -30,10 +30,15 @@ const done = (id: string, finishedAt: number, over = {}) =>
     ...over,
   });
 
-function wakes(tasks: BackgroundState[], checkMs = 0) {
+function wakes(
+  tasks: BackgroundState[],
+  checkMs = 0,
+  log: { type: string; ts: string; worker?: number }[] = [],
+) {
   let clock = T0;
   const w = new Wakes("/p", checkMs, {
     read: async () => tasks,
+    log: async () => log,
     now: () => clock,
     sleep: async (ms) => {
       clock += ms;
@@ -94,6 +99,23 @@ describe("Wakes.settle and parking", () => {
     expect(
       w.reason(w1, [done("b", T0 + 5000, { worker: 2 }), other], false),
     ).toBe("ready");
+  });
+
+  test("a worker that just logged an experiment runs again at once: it has its next one to start", async () => {
+    const other = task({ id: "b", worker: 2 });
+    const log = [
+      { type: "experiment", ts: iso(T0 + 5), worker: 1 },
+      { type: "experiment", ts: iso(T0 + 5), worker: 2 },
+    ];
+    const { w } = wakes([other], 0, log);
+    await w.settle(w1, iso(T0));
+    expect(w.reason(w1, [other], false)).toBe("ready");
+    // An experiment logged before the iteration, or by another worker, does not count
+    const { w: w3 } = wakes([other], 0, [log[1] as (typeof log)[number]]);
+    await w3.settle(w1, iso(T0));
+    expect(w3.reason(w1, [other], false)).toBeNull();
+    await w3.settle(w1, iso(T0 + 10));
+    expect(w3.reason(w1, [other], false)).toBeNull();
   });
 
   test("a worker that started a task is not parked, and its window starts at its previous iteration", async () => {

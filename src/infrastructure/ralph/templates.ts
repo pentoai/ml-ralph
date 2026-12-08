@@ -692,6 +692,7 @@ ML experiments can take hours. Never sit in your session waiting for one: no \`s
 
 1. Start the work with \`--background\` right after the command: \`${EVAL_COMMAND} --background <path>\`, \`${TUNE_COMMAND} --background ...\`, or \`${JOB_COMMAND} --background ...\`. It returns at once with a \`background_id\` and a log path. A command that fails within a few seconds (a dirty tree, a refused job) prints its error as if it ran in the foreground.
 2. Start as many independent experiments as are worth running in parallel (on a RunPod project, as many as the pod limit; the rest wait for a free pod), then do the cheap work left (notes, conclusions, the next hypothesis), and end the iteration with \`<iteration_complete>\`.
+   **Never end an iteration with nothing of yours running while you still have an idea worth testing.** When a result comes in, log it and start the next experiment in the same iteration, so the pods never sit idle between your iterations.
 3. The runner starts your next iteration when one of your tasks ends (or the user sends a hint, or a task has run \`wake_check_minutes\`, default 120, so you can look at its log and stop it if it is stuck). The prompt then lists each task that ended, with its exit code, its \`eval_id\` and the end of its output, and the tasks still running. No Claude session runs while you wait, so waiting costs nothing.
 4. Hand in a background eval that beats the incumbent in that next iteration, with \`<candidate_complete eval_id="...">\` as usual: an eval that ended since your previous iteration started counts.
 

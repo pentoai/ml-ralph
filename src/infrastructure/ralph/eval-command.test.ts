@@ -141,11 +141,16 @@ describe("success", () => {
     await candidate("ok");
     await git("add", ".");
     await git("commit", "-qm", "candidate");
+    const progress: string[] = [];
     const result = await runEvalCommand(["cand.txt"], {
       cwd: dir,
       env: { [BACKGROUND_RESULT_ENV]: join(dir, "bg-9.result.json") },
+      progress: (line) => progress.push(line),
     });
     expect(result.code).toBe(0);
+    // Its log says how far it got: each seed's start, then its score
+    expect(progress[0]).toMatch(/^seed \d+: started at /);
+    expect(progress[1]).toMatch(/^seed \d+: score [\d.]+ in [\d.]+ min$/);
     const [first] = await calls();
     expect(first?.cwd).toEndWith(".ml-ralph/snapshots/bg-9");
     // The cache outlives the snapshot: it is the project's
