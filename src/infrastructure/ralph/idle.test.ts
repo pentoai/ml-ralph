@@ -106,6 +106,23 @@ describe("IdleStop", () => {
     expect(await iteration(stop, [3], 6)).toBe(3);
   });
 
+  test("while idling, the next prompt says how many idle iterations are left", async () => {
+    const stop = new IdleStop(3);
+    expect(stop.note()).toBeNull();
+    await iteration(stop, [], 1);
+    expect(stop.note()).toContain(
+      "WARNING: 1 iteration in a row ran no experiment",
+    );
+    await iteration(stop, [], 2);
+    expect(stop.note()).toContain("After 1 more the run ends");
+    // An eval clears it; a limit of 0 never warns
+    await iteration(stop, [3], 3);
+    expect(stop.note()).toBeNull();
+    const off = new IdleStop(0);
+    await iteration(off, [3], 9);
+    expect(off.note()).toBeNull();
+  });
+
   test("a hinted iteration resets the count", async () => {
     const stop = new IdleStop(2);
     expect(await iteration(stop, [], 1)).toBeNull();

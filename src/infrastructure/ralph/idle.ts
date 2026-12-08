@@ -76,4 +76,15 @@ export class IdleStop {
       this.limit > 0 && this.count >= this.limit && iteration < maxIterations;
     return end ? this.count : null;
   }
+
+  /**
+   * What every worker's next prompt says while the run idles: idle
+   * iterations run back to back in seconds, so without it agents that call a
+   * plateau the end use up the limit in a minute and end the run
+   */
+  note(): string | null {
+    if (this.count === 0 || this.limit === 0) return null;
+    const left = this.limit - this.count;
+    return `WARNING: ${this.count} iteration${this.count === 1 ? "" : "s"} in a row ran no experiment (no eval, no background task, no job). After ${left} more the run ends with nothing gained. A plateau on your current approach is a finding about that approach, not a reason to stop. In THIS iteration start at least one experiment that tests a different hypothesis: a model that trails a known reference implementation is a bug to hunt, and a new feature view, model family or check of an assumption all count. If you believe nothing is worth testing, write down the three best untested ideas in your summary and start the cheapest.`;
+  }
 }
