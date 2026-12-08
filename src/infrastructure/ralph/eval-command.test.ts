@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_RESULT_ENV } from "./background-env.ts";
-import { runEvalCommand } from "./eval-command.ts";
+import { runEvalCommand, runSeed } from "./eval-command.ts";
 import { lockEvalContract } from "./eval-lock.ts";
 import {
   EVALS_DIR,
@@ -17,6 +17,7 @@ import {
 } from "./eval-metrics.ts";
 import { runGit } from "./git.ts";
 import { clearStoredLock } from "./lock-store.ts";
+import { REMOTE_START_LINE } from "./runpod/usage.ts";
 
 /** The candidate file's content picks the behaviour; every call is recorded in calls.jsonl */
 const FAKE_EVALUATE = `import argparse, json, os, subprocess, sys, time
@@ -40,6 +41,13 @@ elif mode == "crash":
 elif mode == "pod":
     sys.stderr.write('[pod-usage] {"wall_s":120,"gpu_util_mean":12.0,"gpu_util_max":40,"gpu_mem_peak_mib":2048,"gpu_mem_total_mib":49152,"cpu_load_mean":3.5,"vcpus":8}\\n')
     print(json.dumps({"score": 0.8}))
+elif mode == "queued":
+    # Waits for a pod longer than the timeout, then runs well within it
+    time.sleep(1.5)
+    sys.stderr.write("[runpod] the command is starting\\n")
+    sys.stderr.flush()
+    time.sleep(0.4)
+    print(json.dumps({"score": 0.6}))
 elif mode == "garbage":
     print("not json")
 elif mode == "no-score":
@@ -361,6 +369,18 @@ describe("failure", () => {
       status: "failed",
     });
     expect(events[0]).not.toHaveProperty("mean");
+  });
+
+  test("on a pod the timeout counts from the command's start, not the wait for a pod", async () => {
+    // Waits for a pod longer than the timeout, then runs well within it
+    const script = `sleep 1.5; echo "${REMOTE_START_LINE}" >&2; sleep 0.4; echo '{"score": 0.6}'`;
+    const run = (remote: boolean) =>
+      runSeed(["bash", "-c", script], dir, {}, 0, 1, [], undefined, remote);
+    expect(await run(true)).toMatchObject({ ok: true, score: 0.6 });
+    // Its time is the command's own, not the wait's
+    expect(await run(true)).toMatchObject({ seconds: 0 });
+    // Here, the clock runs from the start
+    expect(await run(false)).toMatchObject({ ok: false });
   });
 
   test("timeout kills the run, including children, and records a failure", async () => {

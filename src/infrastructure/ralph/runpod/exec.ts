@@ -33,6 +33,7 @@ import {
   runProc,
   sshArgv,
 } from "./ssh.ts";
+import { REMOTE_STARTING } from "./usage.ts";
 
 type RemoteKind = "job" | "eval" | "holdout";
 
@@ -199,6 +200,7 @@ async function onPod(
     "installing the requirements",
     sshArgv(e, `${setupCommandLine(setupDir, deps.config.setup)} 1>&2`),
   );
+  deps.log(REMOTE_STARTING);
   try {
     const result = await deps.run(
       sshArgv(e, runCommandLine(req.token, req.cwd, req.env, req.argv)),
