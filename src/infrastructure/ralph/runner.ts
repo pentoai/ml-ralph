@@ -52,6 +52,7 @@ import { type HoldoutResult, scoreHoldout } from "./holdout.ts";
 import { readHoldoutPath } from "./holdout-config.ts";
 import { type HoldoutNeedles, loadHoldoutNeedles } from "./holdout-guard.ts";
 import { IdleStop, readMaxIdleIterations } from "./idle.ts";
+import { refreshRalphMd } from "./ralph-md.ts";
 import {
   parseStreamEvent,
   parseStreamLine,
@@ -330,6 +331,8 @@ export class RalphRunner {
       this.config.onError?.(new Error("Not initialized. Run init first."));
       return;
     }
+    const refreshed = await refreshRalphMd(this.config.projectPath);
+    if (refreshed) this.config.onOutput?.({ type: "text", content: refreshed });
 
     const workerCount = parseWorkers(String(this.config.workers ?? 1));
     if (!workerCount.ok) {

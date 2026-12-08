@@ -15,6 +15,7 @@ const BASE_FILES = [
   ".claude/skills/ml-ralph/SKILL.md",
   ".codex/skills/ml-ralph/SKILL.md",
   ".ml-ralph/RALPH.md",
+  ".ml-ralph/RALPH.md.sha256",
   ".ml-ralph/conclusions.md",
   ".ml-ralph/config.json",
   ".ml-ralph/kanban.json",

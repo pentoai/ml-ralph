@@ -26,7 +26,7 @@ if (process.argv[2] === "log") {
 }
 
 // `eval|tune|job start --background ...` start the command detached and return at once
-if (process.argv.slice(3, 5).includes("--background")) {
+if (process.argv.slice(3).includes("--background")) {
   const { backgroundRequest, startBackground } = await import(
     "./infrastructure/ralph/background.ts"
   );
