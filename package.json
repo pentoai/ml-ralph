@@ -1,6 +1,6 @@
 {
   "name": "@pentoai/ml-ralph",
-  "version": "0.4.52",
+  "version": "0.4.53",
   "description": "Autonomous ML research loop with runner-verified results; operate it from the CLI, over MCP or in a TUI",
   "module": "src/index.tsx",
   "type": "module",

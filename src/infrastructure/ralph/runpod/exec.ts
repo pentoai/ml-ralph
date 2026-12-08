@@ -55,6 +55,8 @@ export interface RemoteDeps {
   log?: (line: string) => void;
   /** Does `path` name a directory (default: the filesystem) */
   isDirectory?: (path: string) => Promise<boolean>;
+  /** Does `path` name a file (default: the filesystem) */
+  hasFile?: (path: string) => Promise<boolean>;
   /** Writes a lease's GPU-hours record (default: the project's ledger) */
   ledger?: (record: GpuJobRecord) => Promise<void>;
   now?: () => number;
@@ -82,6 +84,28 @@ async function defaultIsDirectory(path: string): Promise<boolean> {
 }
 
 class StepError extends Error {}
+
+/**
+ * Where the requirements of the code being run are: the nearest directory
+ * from the command's cwd up to the project that has a requirements.txt (a
+ * worker's worktree or an eval's snapshot has its own), else the project.
+ */
+async function requirementsDir(
+  req: RemoteRequest,
+  hasFile: (path: string) => Promise<boolean>,
+): Promise<string> {
+  const candidates = [req.cwd];
+  if (isInside(req.projectPath, req.cwd)) {
+    for (let dir = req.cwd; dir !== req.projectPath; ) {
+      dir = dirname(dir);
+      candidates.push(dir);
+    }
+  }
+  for (const dir of candidates) {
+    if (await hasFile(`${dir}/requirements.txt`)) return dir;
+  }
+  return req.projectPath;
+}
 
 /**
  * Count the lease in the run's GPU-hours ledger: one GPU at the pod's hourly
@@ -126,7 +150,9 @@ async function recordLease(
 async function onPod(
   req: RemoteRequest,
   e: PodEndpoint,
-  deps: Required<Pick<RemoteDeps, "run" | "log" | "isDirectory">> & {
+  deps: Required<
+    Pick<RemoteDeps, "run" | "log" | "isDirectory" | "hasFile">
+  > & {
     config: RunpodConfig;
   },
 ): Promise<number> {
@@ -168,9 +194,10 @@ async function onPod(
     const directory = await deps.isDirectory(path);
     await step(`copying ${path}`, rsyncUpArgv(e, path, { directory }));
   }
+  const setupDir = await requirementsDir(req, deps.hasFile);
   await step(
     "installing the requirements",
-    sshArgv(e, `${setupCommandLine(req.projectPath, deps.config.setup)} 1>&2`),
+    sshArgv(e, `${setupCommandLine(setupDir, deps.config.setup)} 1>&2`),
   );
   try {
     const result = await deps.run(
@@ -234,6 +261,7 @@ export async function runRemote(
             run,
             log,
             isDirectory,
+            hasFile: deps.hasFile ?? ((path) => Bun.file(path).exists()),
             config: deps.config,
           },
         );

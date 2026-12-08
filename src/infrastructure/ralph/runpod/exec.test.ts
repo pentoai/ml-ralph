@@ -84,6 +84,27 @@ const request = (over: Partial<RemoteRequest> = {}): RemoteRequest => ({
 });
 
 describe("runRemote", () => {
+  test("installs the requirements of the code being run: the worktree's, not the project's", async () => {
+    const s = await setup();
+    const f = fakeRun();
+    await runRemote(request(), {
+      ...s,
+      run: f.run,
+      log: () => undefined,
+      isDirectory: async () => true,
+      hasFile: async (path) =>
+        path === "/proj/.ml-ralph/worktrees/w1/requirements.txt" ||
+        path === "/proj/requirements.txt",
+    });
+    expect(
+      f
+        .lines()
+        .some((l) =>
+          l.includes("'ml-ralph-setup' '/proj/.ml-ralph/worktrees/w1' ''"),
+        ),
+    ).toBe(true);
+  });
+
   test("the lease is counted in the GPU ledger at the pod's price until the command ends", async () => {
     const s = await setup();
     const records: GpuJobRecord[] = [];
@@ -139,6 +160,7 @@ describe("runRemote", () => {
     expect(lines[3]).toEndWith(
       "/tmp/ml-ralph-eval-x/ root@9.9.9.9:/tmp/ml-ralph-eval-x/",
     );
+    // No requirements.txt in the worktree (the fake filesystem has none): the project's
     expect(lines[4]).toContain("'ml-ralph-setup' '/proj' '' 1>&2");
     expect(lines[5]).toContain(
       "'ml-ralph-run' 'rx-1' '/proj/.ml-ralph/worktrees/w1' 'ML_RALPH_EVAL_DIR=/proj/.ml-ralph/eval' '--' 'python'",
