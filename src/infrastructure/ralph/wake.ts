@@ -5,9 +5,11 @@
  * one of its tasks ends, the operator sends a hint, or a long task is due a
  * check. Meanwhile no claude session runs, so waiting costs nothing.
  *
- * A worker that ended an iteration with nothing running and nothing started
- * is parked while another worker's tasks run: it wakes when any task ends
- * (there is news), or once nothing runs anywhere (then the idle count decides).
+ * A worker that ended an iteration with nothing running, nothing started and
+ * no experiment logged is parked while another worker's tasks run: it wakes
+ * when any task ends (there is news), or once nothing runs anywhere (then the
+ * idle count decides). One that just handed in a result runs again at once:
+ * it has its next experiment to start, and a pod may be free for it.
  */
 
 import {
@@ -17,6 +19,7 @@ import {
   tailBackgroundLog,
 } from "./background.ts";
 import { readConfigCount } from "./config-count.ts";
+import { readLogFile } from "./log-parser.ts";
 
 export interface WakeWorker {
   id: number;
@@ -35,6 +38,10 @@ interface WorkerWaitState {
 
 export interface WakeDeps {
   read?: (projectPath: string) => Promise<BackgroundState[]>;
+  /** The project's log events (default: log.jsonl) */
+  log?: (
+    projectPath: string,
+  ) => Promise<{ type?: unknown; ts?: unknown; worker?: unknown }[]>;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -66,6 +73,7 @@ const minutes = (ms: number) => `${Math.max(0, Math.round(ms / 60_000))} min`;
 export class Wakes {
   private states = new Map<number, WorkerWaitState>();
   private readonly read: NonNullable<WakeDeps["read"]>;
+  private readonly log: NonNullable<WakeDeps["log"]>;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
 
@@ -76,6 +84,7 @@ export class Wakes {
     deps: WakeDeps = {},
   ) {
     this.read = deps.read ?? readBackground;
+    this.log = deps.log ?? readLogFile;
     this.now = deps.now ?? Date.now;
     this.sleep = deps.sleep ?? Bun.sleep;
   }
@@ -162,10 +171,12 @@ export class Wakes {
    * runs. Marks the ended ones as told. Null when it has no tasks to hear about.
    */
   async notes(w: WakeWorker): Promise<string | null> {
-    const own = ownTasks(await this.read(this.projectPath), w);
+    const tasks = await this.read(this.projectPath);
+    const own = ownTasks(tasks, w);
     const ended = own.filter((t) => t.state !== "running" && !t.seen);
     const running = own.filter((t) => t.state === "running");
-    if (ended.length === 0 && running.length === 0) return null;
+    const others = this.othersNote(w, tasks);
+    if (ended.length === 0 && running.length === 0) return others;
     const parts: string[] = [];
     for (const t of ended) {
       const how =
@@ -186,7 +197,23 @@ export class Wakes {
       this.projectPath,
       ended.map((t) => t.id),
     );
-    return `Background work (started with --background):\n${parts.join("\n")}`;
+    const mine = `Background work (started with --background):\n${parts.join("\n")}`;
+    return others ? `${mine}\n\n${others}` : mine;
+  }
+
+  /** What the other workers have running, so a worker does not start the same experiment */
+  private othersNote(w: WakeWorker, tasks: BackgroundState[]): string | null {
+    if (!w.tagged) return null;
+    const others = tasks.filter(
+      (t) =>
+        t.state === "running" && t.worker !== undefined && t.worker !== w.id,
+    );
+    if (others.length === 0) return null;
+    const lines = others.map(
+      (t) =>
+        `- worker ${t.worker}: \`${t.command}\` (${minutes(this.now() - Date.parse(t.started_at))} so far)`,
+    );
+    return `Other workers are running these; do not start the same experiment (read their candidate first if yours is close):\n${lines.join("\n")}`;
   }
 
   /** Where the worker's next judgement starts looking for its evals: its previous iteration's start, else this one's */
@@ -194,7 +221,7 @@ export class Wakes {
     return this.state(w.id).previousStart ?? startedAt;
   }
 
-  /** After the worker's iteration: park it when it left nothing running and started nothing */
+  /** After the worker's iteration: park it when it left nothing running, started nothing and logged no experiment */
   async settle(w: WakeWorker, startedAt: string): Promise<void> {
     const s = this.state(w.id);
     s.previousStart = startedAt;
@@ -203,7 +230,20 @@ export class Wakes {
     const started = own.some((t) => t.started_at >= startedAt);
     const now = this.now();
     s.checkedAt = running ? now : null;
-    s.parkedAt = running || started ? null : now;
+    const busy = running || started || (await this.loggedResult(w, startedAt));
+    s.parkedAt = busy ? null : now;
+  }
+
+  /** Did the worker log an experiment since `startedAt` */
+  private async loggedResult(w: WakeWorker, startedAt: string) {
+    const events = await this.log(this.projectPath).catch(() => []);
+    return events.some(
+      (e) =>
+        e.type === "experiment" &&
+        typeof e.ts === "string" &&
+        e.ts >= startedAt &&
+        (!w.tagged || e.worker === w.id),
+    );
   }
 }
 

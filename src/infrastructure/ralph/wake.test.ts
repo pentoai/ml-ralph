@@ -30,10 +30,15 @@ const done = (id: string, finishedAt: number, over = {}) =>
     ...over,
   });
 
-function wakes(tasks: BackgroundState[], checkMs = 0) {
+function wakes(
+  tasks: BackgroundState[],
+  checkMs = 0,
+  log: { type: string; ts: string; worker?: number }[] = [],
+) {
   let clock = T0;
   const w = new Wakes("/p", checkMs, {
     read: async () => tasks,
+    log: async () => log,
     now: () => clock,
     sleep: async (ms) => {
       clock += ms;
@@ -94,6 +99,23 @@ describe("Wakes.settle and parking", () => {
     expect(
       w.reason(w1, [done("b", T0 + 5000, { worker: 2 }), other], false),
     ).toBe("ready");
+  });
+
+  test("a worker that just logged an experiment runs again at once: it has its next one to start", async () => {
+    const other = task({ id: "b", worker: 2 });
+    const log = [
+      { type: "experiment", ts: iso(T0 + 5), worker: 1 },
+      { type: "experiment", ts: iso(T0 + 5), worker: 2 },
+    ];
+    const { w } = wakes([other], 0, log);
+    await w.settle(w1, iso(T0));
+    expect(w.reason(w1, [other], false)).toBe("ready");
+    // An experiment logged before the iteration, or by another worker, does not count
+    const { w: w3 } = wakes([other], 0, [log[1] as (typeof log)[number]]);
+    await w3.settle(w1, iso(T0));
+    expect(w3.reason(w1, [other], false)).toBeNull();
+    await w3.settle(w1, iso(T0 + 10));
+    expect(w3.reason(w1, [other], false)).toBeNull();
   });
 
   test("a worker that started a task is not parked, and its window starts at its previous iteration", async () => {
@@ -160,6 +182,21 @@ test("notes: what ended with its output, what still runs; ended tasks are marked
   expect(
     await new Wakes(dir, 0, { read: async () => [] }).notes(one),
   ).toBeNull();
+});
+
+test("notes: a worker hears what the other workers have running, so it does not duplicate it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ml-ralph-wake-"));
+  const tasks = [
+    task({ id: "x", worker: 2, started_at: iso(T0 - 5 * 60_000) }),
+    done("y", T0, { worker: 2, seen: true }),
+  ];
+  const w = new Wakes(dir, 0, { read: async () => tasks, now: () => T0 });
+  expect(await w.notes(w1)).toBe(
+    "Other workers are running these; do not start the same experiment (read their candidate first if yours is close):\n- worker 2: `ml-ralph eval x` (5 min so far)",
+  );
+  // Its own tasks are not someone else's
+  expect(await w.notes(w2)).toContain("- x `ml-ralph eval x` is still running");
+  expect(await w.notes(w2)).not.toContain("Other workers");
 });
 
 test("wake_check_minutes: 120 by default, in milliseconds; a bad value is refused", async () => {

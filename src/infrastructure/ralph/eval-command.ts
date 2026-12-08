@@ -66,6 +66,8 @@ export interface EvalCommandOptions {
   env?: Record<string, string | undefined>;
   /** Sandbox mode: run evaluate.py in a container with the agent's mounts instead of on the host */
   wrap?: CommandWrapper;
+  /** In the background: told when each seed starts and how it scored (default: stderr, the task's log) */
+  progress?: (line: string) => void;
 }
 
 const USAGE = `Usage: ml-ralph eval [--background] <path>
@@ -333,6 +335,8 @@ export interface EvaluatorRunOptions {
    * read-only root, so a candidate script cannot copy it anywhere.
    */
   sealedMounts?: string[];
+  /** Told when each seed starts and how it scored */
+  progress?: (line: string) => void;
 }
 
 /**
@@ -373,7 +377,9 @@ export async function runEvaluatorSeeds(
     };
     const scores: EvalSeedScore[] = [];
     const redact = options.redact ?? [];
+    const progress = options.progress ?? (() => undefined);
     for (const seed of options.seeds) {
+      progress(`seed ${seed}: started at ${new Date().toISOString()}`);
       const argv = [
         options.python,
         script,
@@ -407,6 +413,9 @@ export async function runEvaluatorSeeds(
       wrapped?.remove();
       if (!run.ok)
         return { ok: false, reason: redactSecrets(run.reason, redact) };
+      progress(
+        `seed ${seed}: score ${run.score} in ${(run.seconds / 60).toFixed(1)} min`,
+      );
       scores.push({
         seed,
         score: run.score,
@@ -493,6 +502,7 @@ export async function runEvalCommand(
   const candidatePath = isAbsolute(candidateArg)
     ? candidateArg
     : resolve(cwd, candidateArg);
+  const resultPath = (options.env ?? process.env)[BACKGROUND_RESULT_ENV];
   const score = (dir: string) =>
     scoreCandidate({
       projectDir,
@@ -502,15 +512,20 @@ export async function runEvalCommand(
       candidatePath: moveInto(candidatePath, workDir, dir),
       python: options.python ?? defaultPython(),
       wrap: options.wrap,
+      // A background eval's log says how far it got, so a long one is not a black box
+      ...(resultPath ? { progress: options.progress ?? logProgress } : {}),
     });
   // In the background the agent keeps working in its worktree: score the commit, not the files as they change
-  const resultPath = (options.env ?? process.env)[BACKGROUND_RESULT_ENV];
   if (resultPath && sha) {
     const id = basename(resultPath).replace(/\.result\.json$/, "");
     return withSnapshot({ projectDir, workDir, sha, id }, score);
   }
   return score(workDir);
 }
+
+const logProgress = (line: string) => {
+  process.stderr.write(`${line}\n`);
+};
 
 /** `path` under `to` when it is under `from`, else unchanged */
 function moveInto(path: string, from: string, to: string): string {
@@ -535,6 +550,8 @@ export interface ScoreCandidateOptions {
   failure?: string;
   /** Runs the evaluator inside the sandbox when set */
   wrap?: CommandWrapper;
+  /** Told when each seed starts and how it scored */
+  progress?: (line: string) => void;
 }
 
 /**
@@ -578,6 +595,7 @@ export async function scoreCandidate(
         seeds,
         timeoutSeconds,
         wrap: o.wrap,
+        ...(o.progress ? { progress: o.progress } : {}),
       });
   let metrics: EvalMetrics | undefined;
   if (!run.ok) metrics = { ...base, status: "failed", reason: run.reason };
