@@ -575,6 +575,9 @@ export class RalphRunner {
         }
 
         if (await this.endIfIdle(finished)) return;
+        const idleNote = this.idle.note();
+        for (const w of idleNote ? this.workers : [])
+          w.feedback.push(idleNote as string);
       }
 
       if (this.running && this.currentIteration >= this.config.maxIterations) {
