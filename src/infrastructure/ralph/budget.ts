@@ -106,15 +106,16 @@ export function exhaustedCap(status: BudgetStatus): BudgetExhaustion | null {
 }
 
 /**
- * Spend and elapsed time already recorded for `runId` in log.jsonl. The
- * budget_status events hold running totals, so the largest one counts.
+ * Spend, elapsed time and finished iterations already recorded for `runId` in
+ * log.jsonl. The budget_status events hold running totals, so the largest one counts.
  */
 export function priorBudget(
   logText: string,
   runId: string,
-): { usd_spent: number; elapsed_minutes: number } {
+): { usd_spent: number; elapsed_minutes: number; iterations_finished: number } {
   let usd = 0;
   let minutes = 0;
+  let finished = 0;
   for (const line of logText.split("\n")) {
     if (!line.includes("budget_status")) continue;
     try {
@@ -124,11 +125,18 @@ export function priorBudget(
       if (typeof e.elapsed_minutes === "number") {
         minutes = Math.max(minutes, e.elapsed_minutes);
       }
+      if (typeof e.iterations_finished === "number") {
+        finished = Math.max(finished, e.iterations_finished);
+      }
     } catch {
       // A torn line is not a budget record
     }
   }
-  return { usd_spent: usd, elapsed_minutes: minutes };
+  return {
+    usd_spent: usd,
+    elapsed_minutes: minutes,
+    iterations_finished: finished,
+  };
 }
 
 const round = (n: number) => Math.round(n * 10000) / 10000;
@@ -150,14 +158,36 @@ export function budgetStatus(
   };
 }
 
-/** The prompt section for an iteration; empty when no cap is set */
-export function budgetPrompt(status: BudgetStatus): string {
+/**
+ * How many more iterations `left` buys at the average cost of the finished
+ * ones; null before any iteration finished or when they cost nothing
+ */
+function projectedIterations(
+  left: number,
+  spent: number,
+  finished: number,
+): number | null {
+  if (finished <= 0 || spent <= 0) return null;
+  return Math.floor(left / (spent / finished));
+}
+
+/**
+ * The prompt section for an iteration; empty when no cap is set. With
+ * `iterationsFinished` > 0 each USD or minutes cap also gets a projection.
+ */
+export function budgetPrompt(
+  status: BudgetStatus,
+  iterationsFinished = 0,
+): string {
   const lines: string[] = [];
+  const projections: string[] = [];
   if (status.max_usd !== undefined) {
     const left = Math.max(0, status.max_usd - status.usd_spent);
     lines.push(
       `- USD remaining: $${left.toFixed(2)} of $${status.max_usd.toFixed(2)}`,
     );
+    const n = projectedIterations(left, status.usd_spent, iterationsFinished);
+    if (n !== null) projections.push(`- Projected iterations left (USD): ${n}`);
   }
   if (status.max_wall_clock_minutes !== undefined) {
     const left = Math.max(
@@ -167,6 +197,14 @@ export function budgetPrompt(status: BudgetStatus): string {
     lines.push(
       `- Minutes remaining: ${left.toFixed(1)} of ${status.max_wall_clock_minutes}`,
     );
+    const n = projectedIterations(
+      left,
+      status.elapsed_minutes,
+      iterationsFinished,
+    );
+    if (n !== null) {
+      projections.push(`- Projected iterations left (minutes): ${n}`);
+    }
   }
   if (status.max_gpu_hours !== undefined) {
     const used = status.gpu_hours_used ?? 0;
@@ -181,6 +219,12 @@ export function budgetPrompt(status: BudgetStatus): string {
     );
   }
   if (lines.length === 0) return "";
+  if (projections.length > 0) {
+    lines.push(
+      ...projections,
+      `  (at the average of the ${iterationsFinished} finished iteration${iterationsFinished === 1 ? "" : "s"}; weigh exploring a new direction against exploiting the best one by how many are left)`,
+    );
+  }
   return `\n\nRun budget (the runner stops the run when USD, GPU-hours or minutes run out, so plan the smallest experiments that still test your hypothesis):\n${lines.join("\n")}`;
 }
 

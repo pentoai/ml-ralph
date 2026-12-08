@@ -321,6 +321,8 @@ export const LOG_EVENT_SCHEMAS: Record<string, LogEventSchema> = {
     fields: {
       run_id: str,
       iteration: num,
+      // Absent in logs written before the budget prompt projected iterations
+      iterations_finished: optional(num),
       usd_spent: num,
       elapsed_minutes: num,
       gpu_hours_used: optional(num),
