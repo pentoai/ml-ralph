@@ -20,6 +20,7 @@ import {
 } from "./background.ts";
 import { readConfigCount } from "./config-count.ts";
 import { readLogFile } from "./log-parser.ts";
+import { readRunpodConfig } from "./runpod/config.ts";
 
 export interface WakeWorker {
   id: number;
@@ -38,6 +39,8 @@ interface WorkerWaitState {
 
 export interface WakeDeps {
   read?: (projectPath: string) => Promise<BackgroundState[]>;
+  /** The project's executor (default: config.json's) */
+  executor?: typeof readRunpodConfig;
   /** The project's log events (default: log.jsonl) */
   log?: (
     projectPath: string,
@@ -74,6 +77,7 @@ export class Wakes {
   private states = new Map<number, WorkerWaitState>();
   private readonly read: NonNullable<WakeDeps["read"]>;
   private readonly log: NonNullable<WakeDeps["log"]>;
+  private readonly executor: typeof readRunpodConfig;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
 
@@ -85,6 +89,7 @@ export class Wakes {
   ) {
     this.read = deps.read ?? readBackground;
     this.log = deps.log ?? readLogFile;
+    this.executor = deps.executor ?? readRunpodConfig;
     this.now = deps.now ?? Date.now;
     this.sleep = deps.sleep ?? Bun.sleep;
   }
@@ -172,11 +177,23 @@ export class Wakes {
    */
   async notes(w: WakeWorker): Promise<string | null> {
     const tasks = await this.read(this.projectPath);
+    const notes = [
+      await this.ownNote(w, tasks),
+      this.othersNote(w, tasks),
+      await this.capacityNote(tasks),
+    ].filter((n): n is string => n !== null);
+    return notes.length > 0 ? notes.join("\n\n") : null;
+  }
+
+  /** How the worker's own tasks went: each that ended since it last heard (marked as told), and those still running */
+  private async ownNote(
+    w: WakeWorker,
+    tasks: BackgroundState[],
+  ): Promise<string | null> {
     const own = ownTasks(tasks, w);
     const ended = own.filter((t) => t.state !== "running" && !t.seen);
     const running = own.filter((t) => t.state === "running");
-    const others = this.othersNote(w, tasks);
-    if (ended.length === 0 && running.length === 0) return others;
+    if (ended.length === 0 && running.length === 0) return null;
     const parts: string[] = [];
     for (const t of ended) {
       const how =
@@ -197,8 +214,25 @@ export class Wakes {
       this.projectPath,
       ended.map((t) => t.id),
     );
-    const mine = `Background work (started with --background):\n${parts.join("\n")}`;
-    return others ? `${mine}\n\n${others}` : mine;
+    return `Background work (started with --background):\n${parts.join("\n")}`;
+  }
+
+  /**
+   * On a RunPod project: how many pods the work may use and how many are in
+   * use, so an agent does not hold back an experiment for a GPU that is not
+   * shared, or start one that only waits in the queue
+   */
+  private async capacityNote(tasks: BackgroundState[]): Promise<string | null> {
+    const read = await this.executor(this.projectPath);
+    if (!read.ok || !read.config) return null;
+    const max = read.config.max_pods;
+    const busy = tasks.filter((t) => t.state === "running").length;
+    const free = max - busy;
+    const now =
+      free > 0
+        ? `${free} more start${free === 1 ? "s" : ""} at once`
+        : "a new one waits for a free pod";
+    return `Machines: every eval and job runs on its own RunPod pod, at most ${max} at once; two evals never share a GPU. ${busy} background task${busy === 1 ? "" : "s"} running now, so ${now}.`;
   }
 
   /** What the other workers have running, so a worker does not start the same experiment */

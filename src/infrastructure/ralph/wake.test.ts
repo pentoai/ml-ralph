@@ -3,7 +3,7 @@ import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BackgroundState } from "./background.ts";
-import { ownTasks, readWakeCheckMs, Wakes } from "./wake.ts";
+import { ownTasks, readWakeCheckMs, type WakeDeps, Wakes } from "./wake.ts";
 
 const T0 = Date.parse("2026-12-08T10:00:00Z");
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -197,6 +197,38 @@ test("notes: a worker hears what the other workers have running, so it does not 
   // Its own tasks are not someone else's
   expect(await w.notes(w2)).toContain("- x `ml-ralph eval x` is still running");
   expect(await w.notes(w2)).not.toContain("Other workers");
+});
+
+test("notes: on a RunPod project every worker hears how many pods are free", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ml-ralph-wake-"));
+  const runpod = async () =>
+    ({ ok: true, config: { max_pods: 2 } }) as Awaited<
+      ReturnType<NonNullable<WakeDeps["executor"]>>
+    >;
+  const one = [task({ id: "x", worker: 2 })];
+  const w = new Wakes(dir, 0, {
+    read: async () => one,
+    now: () => T0,
+    executor: runpod,
+  });
+  expect(await w.notes(w1)).toContain(
+    "Machines: every eval and job runs on its own RunPod pod, at most 2 at once; two evals never share a GPU. 1 background task running now, so 1 more starts at once.",
+  );
+  const two = [...one, task({ id: "y", worker: 2 })];
+  const full = new Wakes(dir, 0, {
+    read: async () => two,
+    now: () => T0,
+    executor: runpod,
+  });
+  expect(await full.notes(w1)).toContain(
+    "2 background tasks running now, so a new one waits for a free pod.",
+  );
+  // Not a RunPod project: nothing to say
+  const local = new Wakes(dir, 0, {
+    read: async () => [],
+    executor: async () => ({ ok: true }),
+  });
+  expect(await local.notes(w1)).toBeNull();
 });
 
 test("wake_check_minutes: 120 by default, in milliseconds; a bad value is refused", async () => {
