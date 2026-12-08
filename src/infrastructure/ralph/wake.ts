@@ -171,10 +171,12 @@ export class Wakes {
    * runs. Marks the ended ones as told. Null when it has no tasks to hear about.
    */
   async notes(w: WakeWorker): Promise<string | null> {
-    const own = ownTasks(await this.read(this.projectPath), w);
+    const tasks = await this.read(this.projectPath);
+    const own = ownTasks(tasks, w);
     const ended = own.filter((t) => t.state !== "running" && !t.seen);
     const running = own.filter((t) => t.state === "running");
-    if (ended.length === 0 && running.length === 0) return null;
+    const others = this.othersNote(w, tasks);
+    if (ended.length === 0 && running.length === 0) return others;
     const parts: string[] = [];
     for (const t of ended) {
       const how =
@@ -195,7 +197,23 @@ export class Wakes {
       this.projectPath,
       ended.map((t) => t.id),
     );
-    return `Background work (started with --background):\n${parts.join("\n")}`;
+    const mine = `Background work (started with --background):\n${parts.join("\n")}`;
+    return others ? `${mine}\n\n${others}` : mine;
+  }
+
+  /** What the other workers have running, so a worker does not start the same experiment */
+  private othersNote(w: WakeWorker, tasks: BackgroundState[]): string | null {
+    if (!w.tagged) return null;
+    const others = tasks.filter(
+      (t) =>
+        t.state === "running" && t.worker !== undefined && t.worker !== w.id,
+    );
+    if (others.length === 0) return null;
+    const lines = others.map(
+      (t) =>
+        `- worker ${t.worker}: \`${t.command}\` (${minutes(this.now() - Date.parse(t.started_at))} so far)`,
+    );
+    return `Other workers are running these; do not start the same experiment (read their candidate first if yours is close):\n${lines.join("\n")}`;
   }
 
   /** Where the worker's next judgement starts looking for its evals: its previous iteration's start, else this one's */
