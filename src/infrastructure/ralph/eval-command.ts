@@ -32,6 +32,7 @@ import { appendValidatedEvent, locateProject } from "./log-command.ts";
 import {
   describePodUsage,
   type PodUsage,
+  REMOTE_START_LINE,
   splitPodUsage,
 } from "./runpod/usage.ts";
 import { executorWrapper } from "./runpod/wrapper.ts";
@@ -129,7 +130,30 @@ export function redactSecrets(text: string, secrets: string[]): string {
   return out;
 }
 
-async function runSeed(
+/** All of a stream's text; `onStart` runs once when remote-exec says the command is starting */
+async function readStderr(
+  stream: unknown,
+  onStart: () => void,
+): Promise<string> {
+  let text = "";
+  let started = false;
+  try {
+    const decoder = new TextDecoder();
+    for await (const chunk of stream as ReadableStream<Uint8Array>) {
+      text += decoder.decode(chunk, { stream: true });
+      if (!started && text.includes(REMOTE_START_LINE)) {
+        started = true;
+        onStart();
+      }
+    }
+  } catch {
+    // A stream that breaks still returns what it carried
+  }
+  return text;
+}
+
+/** One evaluator run; `remote`: on a pod, whose start line starts the timeout. Exported for its tests */
+export async function runSeed(
   argv: string[],
   cwd: string,
   env: Record<string, string | undefined>,
@@ -137,9 +161,10 @@ async function runSeed(
   timeoutSeconds: number,
   redact: string[],
   removeContainer?: () => void,
+  remote = false,
 ): Promise<SeedRun> {
   let proc: ReturnType<typeof Bun.spawn>;
-  const started = Date.now();
+  let started = Date.now();
   try {
     proc = Bun.spawn(argv, {
       cwd,
@@ -154,16 +179,26 @@ async function runSeed(
     return { ok: false, reason: `seed ${seed}: could not start (${reason})` };
   }
 
-  const read = (stream: unknown) =>
-    new Response(stream as ReadableStream).text().catch(() => "");
-  const stdout = read(proc.stdout);
-  // A pod's usage line is not the evaluator's output: it never ends up in a failure reason
-  const stderr = read(proc.stderr).then(splitPodUsage);
+  const stdout = new Response(proc.stdout as ReadableStream)
+    .text()
+    .catch(() => "");
 
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let fire: (v: "timeout") => void = () => undefined;
   const timeout = new Promise<"timeout">((res) => {
-    timer = setTimeout(() => res("timeout"), timeoutSeconds * 1000);
+    fire = res;
   });
+  const arm = () => {
+    started = Date.now();
+    timer = setTimeout(() => fire("timeout"), timeoutSeconds * 1000);
+  };
+  // On a pod the clock starts when the command does, not while it waits for a pod (the pool bounds that wait)
+  if (!remote) arm();
+  const stderr = readStderr(proc.stderr, remote ? arm : () => undefined).then(
+    (text) =>
+      // A pod's usage line is not the evaluator's output: it never ends up in a failure reason
+      splitPodUsage(text.split(`${REMOTE_START_LINE}\n`).join("")),
+  );
   // Stopped (a background eval when its run ends): the seed's command goes too, wherever it runs
   const onStop = () => {
     killTree(proc, "SIGTERM");
@@ -409,6 +444,7 @@ export async function runEvaluatorSeeds(
         options.timeoutSeconds,
         redact,
         wrapped?.remove,
+        remote,
       );
       wrapped?.remove();
       if (!run.ok)

@@ -5,6 +5,14 @@
 
 import { POD_USAGE_PREFIX } from "./scripts.ts";
 
+/**
+ * What remote-exec prints on stderr once a pod is leased and set up, right
+ * before the command starts: the time spent waiting for a pod is not the
+ * command's, so an eval's per-seed timeout starts again here
+ */
+export const REMOTE_STARTING = "the command is starting";
+export const REMOTE_START_LINE = `[runpod] ${REMOTE_STARTING}`;
+
 export interface PodUsage {
   wall_s: number;
   gpu_util_mean: number;
