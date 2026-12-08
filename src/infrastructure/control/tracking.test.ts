@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ITERATION_ENV } from "../ralph/budget.ts";
 import { runGit } from "../ralph/git.ts";
+import { evalsDir, incumbentFile } from "../ralph/records.ts";
 import { buildBoard, renderBoard } from "./board.ts";
 import { deriveRun } from "./board-data.ts";
 import { runControlCommand } from "./cli.ts";
@@ -56,23 +57,30 @@ const writeJson = async (rel: string, value: unknown) => {
   await writeFile(join(project, rel), JSON.stringify(value));
 };
 
+/** The runner's records live outside the project, in the records store */
+const writeIncumbent = async (value: unknown) =>
+  Bun.write(await incumbentFile(project), JSON.stringify(value));
+
 async function scoredEval(id: string, mean: number, sha: string) {
-  await writeJson(`.ml-ralph/evals/${id}/metrics.json`, {
-    eval_id: id,
-    status: "ok",
-    contract_hash: "c",
-    evaluate_hash: "e",
-    candidate: `candidates/${id}`,
-    split: "cv",
-    created_at: at(0),
-    sha,
-    scores: [
-      { seed: 0, score: mean - 0.001 },
-      { seed: 1, score: mean + 0.001 },
-    ],
-    mean,
-    std: 0.0014,
-  });
+  await Bun.write(
+    join(await evalsDir(project), id, "metrics.json"),
+    JSON.stringify({
+      eval_id: id,
+      status: "ok",
+      contract_hash: "c",
+      evaluate_hash: "e",
+      candidate: `candidates/${id}`,
+      split: "cv",
+      created_at: at(0),
+      sha,
+      scores: [
+        { seed: 0, score: mean - 0.001 },
+        { seed: 1, score: mean + 0.001 },
+      ],
+      mean,
+      std: 0.0014,
+    }),
+  );
 }
 
 const EVENTS = [
@@ -231,7 +239,7 @@ async function fixture() {
   await scoredEval("e1", 0.91, "aaaaaaa1");
   await scoredEval("e2", 0.89, "bbbbbbb2");
   await scoredEval("e3", 0.9, "ccccccc3");
-  await writeJson(".ml-ralph/incumbent.json", {
+  await writeIncumbent({
     eval_id: "e1",
     candidate: "candidates/e1",
     ref: "aaaaaaa1",
@@ -554,7 +562,8 @@ describe("submit", () => {
     await writeFile(join(project, "answer.csv"), "id,y\n1,0.2\n");
     await git("commit", "-qam", "second");
     await scoredEval("e1", 0.91, firstSha);
-    await writeJson(".ml-ralph/incumbent.json", {
+    await mkdir(join(project, ".ml-ralph"), { recursive: true });
+    await writeIncumbent({
       eval_id: "e1",
       candidate: "candidates/e1",
       ref: firstSha,
@@ -675,7 +684,7 @@ describe("submit", () => {
     );
     expect(missing.ok).toBe(false);
 
-    await writeJson(".ml-ralph/incumbent.json", {
+    await writeIncumbent({
       eval_id: "e1",
       candidate: "c",
       ref: "0".repeat(40),
@@ -684,7 +693,7 @@ describe("submit", () => {
     });
     const badRef = await submitIncumbent(project, options());
     expect(badRef.ok ? "" : badRef.error).toContain("could not check out");
-    await rm(join(project, ".ml-ralph/incumbent.json"));
+    await rm(await incumbentFile(project));
     const none = await submitIncumbent(project, options());
     expect(none.ok ? "" : none.error).toContain("no incumbent");
   });

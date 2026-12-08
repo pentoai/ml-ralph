@@ -7,9 +7,10 @@
 
 import { randomBytes } from "node:crypto";
 import { realpath } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readHoldoutPath } from "./holdout-config.ts";
+import { recordsDir } from "./records.ts";
 
 export type SandboxMode = "docker";
 
@@ -88,7 +89,8 @@ export interface SandboxCheckOptions {
 
 /**
  * Refuse to start a sandboxed run unless it can be isolated: an API key to
- * pass in, a working Docker, a holdout outside the project, and the image.
+ * pass in, a working Docker, a holdout and the runner's records outside the
+ * project, and the image.
  */
 export async function checkSandbox(
   options: SandboxCheckOptions,
@@ -121,6 +123,15 @@ export async function checkSandbox(
   if (!holdout.ok && holdout.insideProject) {
     return refuse(
       `the holdout path is inside the project directory, which the container mounts. ${holdout.error}`,
+    );
+  }
+
+  // The container mounts the project: the promotion records must not be under it
+  const records = await recordsDir(options.projectPath, env);
+  const rel = relative(await sandboxProjectPath(options.projectPath), records);
+  if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) {
+    return refuse(
+      `the runner's records (${records}) are inside the project directory, which the container mounts. Point XDG_CONFIG_HOME outside the project.`,
     );
   }
 

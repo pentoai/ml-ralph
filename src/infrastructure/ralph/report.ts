@@ -1,6 +1,7 @@
 /**
  * report.md - the short, auditable record the runner writes when a run ends,
- * built only from its own records: log.jsonl, incumbent.json and metrics.json
+ * built only from its own records: log.jsonl, and the incumbent.json and
+ * metrics.json kept in the records store outside the project (records.ts)
  */
 
 import type { AblationOutcome, AblationRow } from "./ablation.ts";

@@ -143,7 +143,7 @@
         <li><strong>Locked to one agent</strong> (Claude Code), and limited to ML.</li>
         <li><strong>No public results yet.</strong> The bench suite exists but has never been run live, so the safeguards are unproven in practice.</li>
         <li><strong>Each candidate costs more:</strong> the verifier session and holdout scoring add time and money to every promotion.</li>
-        <li><strong>Known gaps (from our own docs):</strong> in host mode the agent can still write <code>incumbent.json</code> or forge log events, and the holdout guard catches only obvious access.</li>
+        <li><strong>Known gaps (from our own docs):</strong> in host mode the agent can still write the runner records under <code>~/.config/ml-ralph</code> (in-project copies are ignored), and the holdout guard catches only obvious access.</li>
       </ul>
     </div>
   </div>

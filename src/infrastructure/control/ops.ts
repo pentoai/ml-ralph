@@ -17,6 +17,7 @@ import {
 } from "../ralph/budget.ts";
 import {
   type EvalSummary,
+  readEvalMetrics,
   readEvalScoring,
   readVerifiedEvals,
 } from "../ralph/eval-metrics.ts";
@@ -307,8 +308,31 @@ export interface StatusReport {
   budget: BudgetStatus;
   active_jobs: number;
   setup: SetupReport;
+  /** The promoted incumbent, scored from its metrics.json in the runner's records store (outside the project) */
+  incumbent?: IncumbentScore | null;
   /** What to do next, in one line */
   next_step: string;
+}
+
+interface IncumbentScore {
+  eval_id: string;
+  mean: number;
+  std: number;
+  /** Commit of the incumbent */
+  ref: string;
+}
+
+/** The incumbent and its runner-scored mean; null when none was promoted or its metrics are unusable */
+async function readIncumbentScore(
+  projectPath: string,
+): Promise<IncumbentScore | null> {
+  const stored = await readIncumbent(projectPath);
+  if (stored.state !== "ok") return null;
+  const { eval_id, ref } = stored.incumbent;
+  const metrics = await readEvalMetrics(projectPath, eval_id);
+  return metrics?.status === "ok"
+    ? { eval_id, mean: metrics.mean, std: metrics.std, ref }
+    : null;
 }
 
 function viewRun(state: RunState | null): RunView {
@@ -412,6 +436,7 @@ export async function getStatus(
       isPidAlive(j.pid),
     ).length,
     setup,
+    incumbent: await readIncumbentScore(projectPath),
     next_step: next,
   };
 }

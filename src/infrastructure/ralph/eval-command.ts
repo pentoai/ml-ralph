@@ -3,7 +3,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import {
@@ -22,13 +22,18 @@ import {
   sha256,
 } from "./eval-lock.ts";
 import {
-  EVALS_DIR,
   type EvalMetrics,
   type EvalSeedScore,
+  writeEvalMetrics,
+  writeEvalRecord,
 } from "./eval-metrics.ts";
 import { evalCommit } from "./git.ts";
 import { readStoredLock } from "./lock-store.ts";
-import { appendValidatedEvent, locateProject } from "./log-command.ts";
+import {
+  appendValidatedEvent,
+  locateProject,
+  stampEvent,
+} from "./log-command.ts";
 import {
   describePodUsage,
   type PodUsage,
@@ -74,7 +79,8 @@ export interface EvalCommandOptions {
 const USAGE = `Usage: ml-ralph eval [--background] <path>
 
 Runs the locked .ml-ralph/eval/evaluate.py once per contract seed on the
-search split and writes .ml-ralph/evals/<eval_id>/metrics.json, recording the HEAD commit.
+search split, prints the scores and records them (with the HEAD commit) in the
+runner's records outside the project, where nothing in the project can change them.
 Commit your changes first: with uncommitted tracked changes it scores nothing.
 
 --background returns at once and scores the committed candidate from a
@@ -468,18 +474,6 @@ export async function runEvaluatorSeeds(
 const newEvalId = () =>
   `eval-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
 
-/** Write metrics.json by rename, so a reader never sees a half-written file */
-async function writeMetrics(
-  projectDir: string,
-  metrics: EvalMetrics,
-): Promise<void> {
-  const dir = join(projectDir, EVALS_DIR, metrics.eval_id);
-  await mkdir(dir, { recursive: true });
-  const tmp = join(dir, "metrics.json.tmp");
-  await Bun.write(tmp, `${JSON.stringify(metrics, null, 2)}\n`);
-  await rename(tmp, join(dir, "metrics.json"));
-}
-
 /**
  * Run `ml-ralph eval <path>`. Refuses, running nothing, unless lock.json exists
  * and the locked files still match their hashes. Otherwise it runs evaluate.py
@@ -643,7 +637,7 @@ export async function scoreCandidate(
     ...summarize(scores.map((s) => s.score)),
   };
 
-  await writeMetrics(projectDir, metrics);
+  await writeEvalMetrics(projectDir, metrics);
   const event: Omit<EvalEvent, "ts"> = {
     type: "eval",
     eval_id: metrics.eval_id,
@@ -655,12 +649,15 @@ export async function scoreCandidate(
       : { reason: metrics.reason }),
     ...(o.trial ? { trial: o.trial.trial, params: o.trial.params } : {}),
   };
-  await appendValidatedEvent(projectDir, event);
+  // The runner's own copy, outside the project, is what the promotion gate reads; log.jsonl is for the agent and the TUI
+  const stamped = stampEvent(event);
+  await writeEvalRecord(projectDir, stamped);
+  await appendValidatedEvent(projectDir, stamped);
 
   const warning = sha
     ? ""
     : "warning: not a git repository, so this eval is not tied to a commit (sha: null)\n";
-  const where = `${EVALS_DIR}/${metrics.eval_id}/metrics.json`;
+  const where = "the runner's records, outside the project";
   if (metrics.status === "failed") {
     return {
       code: 1,
@@ -672,7 +669,7 @@ export async function scoreCandidate(
   const perSeed = metrics.scores.map((s) => `${s.seed}=${s.score}`).join(", ");
   return {
     code: 0,
-    stdout: `eval_id: ${metrics.eval_id}\nseeds: ${perSeed}\ncommit: ${sha ?? "none"}\nmean: ${metrics.mean}\nstd: ${metrics.std}\n${seedTimes(metrics.scores)}metrics: ${where}\nLog the experiment with "eval_id":"${metrics.eval_id}" and these numbers.\n`,
+    stdout: `eval_id: ${metrics.eval_id}\nseeds: ${perSeed}\ncommit: ${sha ?? "none"}\nmean: ${metrics.mean}\nstd: ${metrics.std}\n${seedTimes(metrics.scores)}metrics: in ${where}\nLog the experiment with "eval_id":"${metrics.eval_id}" and these numbers.\n`,
     stderr: warning,
     metrics,
   };

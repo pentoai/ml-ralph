@@ -10,7 +10,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { readConfigCount } from "./config-count.ts";
 import { readLockedEval, scoreCandidate } from "./eval-command.ts";
 import { BEST_TAG, runGit } from "./git.ts";
-import { BASELINE_PATH, readIncumbent } from "./promotion.ts";
+import { readBaselineRef, readIncumbent } from "./promotion.ts";
 import {
   type CommandWrapper,
   commandWrapper,
@@ -72,24 +72,13 @@ export async function readMaxAblations(
   return result.ok ? { ok: true, max: result.value } : result;
 }
 
-async function readBaseline(projectPath: string): Promise<string | null> {
-  try {
-    const v = (await Bun.file(`${projectPath}/${BASELINE_PATH}`).json()) as {
-      ref?: unknown;
-    } | null;
-    return typeof v?.ref === "string" && v.ref ? v.ref : null;
-  } catch {
-    return null;
-  }
-}
-
 /** ralph/best and the commits after the baseline that lead to it, oldest first; null when nothing was promoted */
 async function deriveAblations(
   projectPath: string,
 ): Promise<{ best: string; commits: string[] } | null> {
   const incumbent = await readIncumbent(projectPath);
   if (incumbent.state !== "ok") return null;
-  const baseline = await readBaseline(projectPath);
+  const baseline = await readBaselineRef(projectPath);
   if (!baseline) return null;
   const tag = await runGit(projectPath, [
     "rev-parse",

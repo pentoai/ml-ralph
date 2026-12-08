@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { evalsDir, incumbentFile } from "./records.ts";
 import { auditClaims, buildClaims, parseLog, writeReport } from "./report.ts";
 import { RalphRunner, type RunCompleteReason } from "./runner.ts";
 
@@ -154,9 +155,8 @@ describe("report.md at the end of a run", () => {
   afterEach(() => rm(dir, { recursive: true, force: true }));
 
   const incumbent = async () => {
-    await mkdir(join(dir, ".ml-ralph/evals/e1"), { recursive: true });
     await Bun.write(
-      join(dir, ".ml-ralph/evals/e1/metrics.json"),
+      join(await evalsDir(dir), "e1/metrics.json"),
       JSON.stringify({
         eval_id: "e1",
         contract_hash: "a",
@@ -171,7 +171,7 @@ describe("report.md at the end of a run", () => {
       }),
     );
     await Bun.write(
-      join(dir, ".ml-ralph/incumbent.json"),
+      await incumbentFile(dir),
       JSON.stringify({
         eval_id: "e1",
         candidate: "sub.csv",
@@ -233,11 +233,11 @@ describe("report.md at the end of a run", () => {
   });
 
   test("a run that scored the holdout but ended on a budget reports that score", async () => {
-    await incumbent();
     const xdg = await mkdtemp(join(tmpdir(), "ml-ralph-xdg-"));
     const saved = process.env.XDG_CONFIG_HOME;
     process.env.XDG_CONFIG_HOME = xdg;
     try {
+      await incumbent();
       const key = createHash("sha256")
         .update(await realpath(dir))
         .digest("hex")

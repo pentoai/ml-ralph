@@ -20,6 +20,10 @@ import {
   type PromotionDeps,
   recordBaselineRef,
 } from "../src/infrastructure/ralph/promotion.ts";
+import {
+  evalsDir,
+  incumbentFile,
+} from "../src/infrastructure/ralph/records.ts";
 
 const CLI = join(import.meta.dir, "../src/index.tsx");
 const CONTRACT = {
@@ -41,7 +45,12 @@ print(json.dumps({"score": 0.9}))
 let dir: string;
 
 async function run(cmd: string[], cwd = dir) {
-  const proc = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn(cmd, {
+    cwd,
+    env: process.env,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   const [stdout, stderr, code] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
@@ -97,10 +106,10 @@ const events = async () =>
     .split("\n")
     .filter(Boolean)
     .map((l) => JSON.parse(l) as Record<string, unknown>);
-const evalIds = () =>
-  readdir(join(dir, ".ml-ralph/evals")).catch(() => [] as string[]);
-const metricsOf = (id: string) =>
-  Bun.file(join(dir, ".ml-ralph/evals", id, "metrics.json")).json();
+const evalIds = async () =>
+  readdir(await evalsDir(dir)).catch(() => [] as string[]);
+const metricsOf = async (id: string) =>
+  Bun.file(join(await evalsDir(dir), id, "metrics.json")).json();
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "ml-ralph-e2e-"));
@@ -228,8 +237,6 @@ describe("promotion tags ralph/best", () => {
       eval_id: expect.any(String),
     });
     expect(String(failed?.error).length).toBeGreaterThan(0);
-    expect(await Bun.file(join(dir, ".ml-ralph/incumbent.json")).exists()).toBe(
-      true,
-    );
+    expect(await Bun.file(await incumbentFile(dir)).exists()).toBe(true);
   });
 });

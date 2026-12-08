@@ -214,6 +214,10 @@ export const LOG_EVENT_SCHEMAS: Record<string, LogEventSchema> = {
       },
     },
   },
+  records_ignored: {
+    runnerOnly: true,
+    fields: { files: strings(true) },
+  },
   eval: {
     runnerOnly: true,
     fields: {

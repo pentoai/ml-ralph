@@ -124,6 +124,7 @@ function renderStatus(s: StatusReport): string {
         ]
       : []),
     `Phase    ${s.phase ?? "—"}`,
+    `Best     ${s.incumbent ? `${score(s.incumbent)}  ${s.incumbent.eval_id}  ${s.incumbent.ref.slice(0, 7)} (promoted incumbent)` : "none promoted yet"}`,
     `Budget   ${budget.usd} · ${budget.time}${budget.gpu ? ` · GPU ${budget.gpu}` : ""}`,
     `Jobs     ${s.active_jobs} active`,
     "Setup",
@@ -136,7 +137,7 @@ function renderStatus(s: StatusReport): string {
   return lines.join("\n");
 }
 
-const score = (e: ScoredEval) =>
+const score = (e: Pick<ScoredEval, "mean" | "std">) =>
   `${e.mean.toPrecision(5)} ± ${e.std.toPrecision(2)}`;
 
 function renderResults(r: ResultsReport): string {
