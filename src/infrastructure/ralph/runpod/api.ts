@@ -76,19 +76,58 @@ export function offers(config: RunpodConfig): { cloud: string; gpu: string }[] {
   );
 }
 
-export function runpodApi(apiKey: string, fetchFn: Fetch = fetch): RunpodApi {
+/** Tries of a read-only query whose connection drops or that the API answers with a 5xx or 429 */
+const QUERY_TRIES = 4;
+
+const transient = (status: number) => status >= 500 || status === 429;
+
+/**
+ * POST a GraphQL request. A read-only query is retried with a growing pause
+ * when the connection drops or the API is briefly unavailable, so one blip
+ * does not fail an eval that waits hours for a pod; a mutation is sent once,
+ * since repeating it could create a second pod.
+ */
+async function post(
+  fetchFn: Fetch,
+  init: RequestInit,
+  retry: boolean,
+  sleep: (ms: number) => Promise<void>,
+): Promise<Response> {
+  for (let attempt = 1; ; attempt++) {
+    const last = !retry || attempt >= QUERY_TRIES;
+    try {
+      const res = await fetchFn(ENDPOINT, init);
+      if (last || !transient(res.status)) return res;
+    } catch (error) {
+      if (last) throw error;
+    }
+    await sleep(2000 * 2 ** (attempt - 1));
+  }
+}
+
+export function runpodApi(
+  apiKey: string,
+  fetchFn: Fetch = fetch,
+  sleep: (ms: number) => Promise<void> = Bun.sleep,
+): RunpodApi {
   const gql = async (
     query: string,
     variables?: Record<string, unknown>,
   ): Promise<{ data?: Record<string, unknown>; error?: string }> => {
-    const res = await fetchFn(ENDPOINT, {
+    const init = {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({ query, ...(variables ? { variables } : {}) }),
-    });
+    };
+    const res = await post(
+      fetchFn,
+      init,
+      !query.trimStart().startsWith("mutation"),
+      sleep,
+    );
     const body = (await res.json().catch(() => null)) as {
       data?: Record<string, unknown>;
       errors?: { message?: string }[];

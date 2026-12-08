@@ -110,6 +110,29 @@ describe("runpodApi", () => {
     await expect(runpodApi("k", g.fn).stopPod("x")).rejects.toThrow("HTTP 500");
   });
 
+  test("a query survives a dropped connection or a 5xx; a mutation is sent once", async () => {
+    const f = fakeFetch([
+      { status: 502, body: "bad gateway" },
+      { body: { data: { myself: { pods: [rawPod("p1", "x-1")] } } } },
+    ]);
+    let drops = 1;
+    const flaky = async (url: string, init: RequestInit) => {
+      if (drops-- > 0)
+        throw new Error("The socket connection was closed unexpectedly");
+      return f.fn(url, init);
+    };
+    const pauses: number[] = [];
+    const api = runpodApi("k", flaky, async (ms) => {
+      pauses.push(ms);
+    });
+    expect((await api.listPods("x")).map((p) => p.id)).toEqual(["p1"]);
+    expect(pauses).toEqual([2000, 4000]);
+    // A mutation could create a second pod if repeated: its failure is final
+    drops = 1;
+    await expect(api.stopPod("p1")).rejects.toThrow("socket connection");
+    expect(pauses).toHaveLength(2);
+  });
+
   test("createPod tries offers until one deploys, with the key and sizes", async () => {
     const f = fakeFetch([
       {
