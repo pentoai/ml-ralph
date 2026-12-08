@@ -696,6 +696,10 @@ ML experiments can take hours. Never sit in your session waiting for one: no \`s
 3. The runner starts your next iteration when one of your tasks ends (or the user sends a hint, or a task has run \`wake_check_minutes\`, default 120, so you can look at its log and stop it if it is stuck). The prompt then lists each task that ended, with its exit code, its \`eval_id\` and the end of its output, and the tasks still running. No Claude session runs while you wait, so waiting costs nothing.
 4. Hand in a background eval that beats the incumbent in that next iteration, with \`<candidate_complete eval_id="...">\` as usual: an eval that ended since your previous iteration started counts.
 
+**Smoke-test before a long eval.** A candidate that crashes in its first fold after waiting for a pod costs an iteration and the wait. Give it a flag that runs it on a small subsample (a few thousand rows, one fold, few trees or epochs), run that first as a job on the same machines (\`${JOB_COMMAND} --background python candidates/x/train_predict.py --smoke\`), and start the full eval only after it exits 0. Concurrency, GPU memory and missing packages fail the same way on a subsample.
+
+**Read every ml-ralph command's whole output.** Never pipe one through \`tail\`, \`head\` or \`grep\`: an error or a usage message gets cut, and you believe a command ran that did not. A background start prints a \`background_id\`; no \`background_id\` means nothing started.
+
 A background eval scores the commit you submitted, from a snapshot, so later edits and commits do not change it. Untracked files (data, cached artifacts) are linked into the snapshot as they are when it starts.
 
 **Make experiments fast before making many.** On a RunPod project every eval seed and job ends with a line like \`seed 0 time: 12.5 min on the pod; GPU busy 23% on average (max 98%), GPU memory peak 6.1 of 48.0 GB; CPUs busy 7.5 of 16\` (also in \`metrics.json\` under \`scores[].pod\`). Low GPU use means the time goes to CPU work: move it to the GPU, or stop recomputing what does not change between experiments.
