@@ -2,12 +2,15 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { writeRunId } from "../budget.ts";
+import { writeGpuJob } from "../gpu-hours.ts";
 import type { PodInfo, RunpodApi } from "./api.ts";
 import { parseExecutor } from "./config.ts";
 import {
   describePods,
   listPods,
   runPodsCommand,
+  runSpend,
   stopIdlePods,
   stopPods,
 } from "./pods-command.ts";
@@ -77,6 +80,26 @@ describe("runPodsCommand", () => {
     const local = await runPodsCommand(["list", "--project", empty]);
     expect(local.code).toBe(1);
     expect(local.stderr).toContain("does not use the RunPod executor");
+  });
+
+  test("runSpend: the run's pod GPU-hours and cost, nothing outside a run", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "rp-spend-"));
+    expect(await runSpend(dir)).toBe("");
+    await writeRunId(dir, "r1");
+    const now = Date.now();
+    await writeGpuJob(dir, {
+      job_id: "rx-1",
+      run_id: "r1",
+      gpus: 1,
+      pid: 1,
+      started_at: now - 2 * 3_600_000,
+      last_seen: now,
+      ended_at: now,
+      usd_per_hr: 0.5,
+    });
+    expect(await runSpend(dir)).toBe(
+      "This run: 2.00 GPU-hours, $1.00 on pods\n",
+    );
   });
 
   test("stopIdlePods never throws and stops nothing for a local project", async () => {

@@ -129,9 +129,17 @@ minutes is plenty.
   in \`config.json\` and starting again continues it with the spend so far.
 - \`end_reason = "max_iterations"\`: not complete either; start again to
   continue.
-- \`end_reason = "idle"\`: the agents ran no eval for
-  \`max_idle_iterations\` iterations in a row (config.json, default 3, 0
-  disables). They believe the results have plateaued. Send a hint that
+- Long experiments: agents start evals, tune sweeps and jobs with
+  \`--background\` and end their iteration; the runner waits, with no agent
+  session running, until one of a worker's tasks ends, then starts that
+  worker's next iteration with the results. \`run.state\` stays "running"
+  meanwhile and \`logs\` says what it waits for. A hint wakes the workers at
+  once; \`wake_check_minutes\` (config.json, default 120, 0 never) wakes a
+  worker whose task has run that long so it can check on it. Stopping the run
+  stops its background tasks.
+- \`end_reason = "idle"\`: the agents ran no eval and started no background
+  task for \`max_idle_iterations\` iterations in a row (config.json, default
+  3, 0 disables). They believe the results have plateaued. Send a hint that
   gives them something new to try, then start again: the first iteration
   reads it.
 - \`end_reason = "holdout_access"\`: a tool call named the holdout. Treat the

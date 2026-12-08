@@ -546,6 +546,85 @@ function idleStopTests(ctx: IdleStopContext) {
   });
 }
 
+interface GateFixtures {
+  dir: () => string;
+  writeEval: (mean: number) => Promise<string>;
+  promotionDeps: () => Partial<PromotionDeps>;
+  completionDeps: () => Partial<CompletionDeps>;
+  logEvents: (type: string) => Promise<Record<string, unknown>[]>;
+}
+
+/** Background work, run with the completion gate's fixtures */
+function backgroundWaitTests(f: GateFixtures) {
+  test("a worker whose eval runs in the background waits with no claude session, then hands it in", async () => {
+    const bg = join(f.dir(), ".ml-ralph/runs/background");
+    await mkdir(bg, { recursive: true });
+    const sleeper = Bun.spawn(["sleep", "30"]);
+    const output: StreamEvent[] = [];
+    const completions: RunCompleteReason[] = [];
+    let evalId = "";
+    const runner: FakeRunner = new FakeRunner(
+      {
+        projectPath: f.dir(),
+        maxIterations: 3,
+        promotionDeps: f.promotionDeps(),
+        completionDeps: f.completionDeps(),
+        backgroundPollMs: 20,
+        onComplete: (r) => completions.push(r),
+        onOutput: (e) => output.push(e),
+      },
+      async (i) => {
+        if (i > 1)
+          return `<iteration_complete> <candidate_complete eval_id="${evalId}">`;
+        // `ml-ralph eval --background` left a running task; it ends after the iteration
+        await Bun.write(
+          join(bg, "bg-one.json"),
+          JSON.stringify({
+            id: "bg-one",
+            kind: "eval",
+            command: "ml-ralph eval candidates/x",
+            cwd: f.dir(),
+            pid: sleeper.pid,
+            started_at: new Date().toISOString(),
+            log: join(bg, "bg-one.log"),
+          }),
+        );
+        await Bun.write(join(bg, "bg-one.log"), "eval_id: soon\nmean: 0.95\n");
+        setTimeout(async () => {
+          evalId = await f.writeEval(0.95);
+          await Bun.write(
+            join(bg, "bg-one.result.json"),
+            JSON.stringify({
+              code: 0,
+              eval_id: evalId,
+              finished_at: new Date().toISOString(),
+            }),
+          );
+          sleeper.kill();
+        }, 200);
+        return "<iteration_complete>";
+      },
+    );
+    await runner.start();
+    // Iteration 2 ran only once the eval ended, and heard how it went
+    expect(runner.prompts).toHaveLength(2);
+    expect(runner.prompts[1]).toContain("Background work");
+    expect(runner.prompts[1]).toContain(
+      "`ml-ralph eval candidates/x` exited with code 0, eval_id eval-",
+    );
+    expect(runner.prompts[1]).toContain("mean: 0.95");
+    expect(
+      output.some((e) =>
+        String(e.content).startsWith("Waiting for background work"),
+      ),
+    ).toBe(true);
+    // The eval ended between the iterations, and still counts as the worker's to hand in
+    const [promotion] = await f.logEvents("promotion");
+    expect(promotion?.verdict).toBe("promoted");
+    expect(completions).toEqual(["completed"]);
+  });
+}
+
 describe("RalphRunner completion gate", () => {
   const CONTRACT = {
     primary_metric: "auc",
@@ -827,7 +906,9 @@ describe("RalphRunner completion gate", () => {
     expect(await logEvents("completion_rejected")).toEqual([]);
   });
 
-  describe("max_idle_iterations", () => idleStopTests({ run, dir: () => dir }));
+  const fixtures = { dir: () => dir, writeEval, promotionDeps, completionDeps };
+  describe("max_idle_iterations", () => idleStopTests({ run, ...fixtures }));
+  describe("background", () => backgroundWaitTests({ ...fixtures, logEvents }));
 
   test("a promotion below the success criteria runs neither the verifier again nor the holdout", async () => {
     const { completions } = await run([0.85], 2);

@@ -11,7 +11,9 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, relative } from "node:path";
-import { type RunpodApi, runpodApi } from "./api.ts";
+import { readRunId } from "../budget.ts";
+import { type GpuJobRecord, HEARTBEAT_MS, writeGpuJob } from "../gpu-hours.ts";
+import { type PodInfo, type RunpodApi, runpodApi } from "./api.ts";
 import { type RunpodConfig, readApiKey, readRunpodConfig } from "./config.ts";
 import { doneMarker } from "./marker.ts";
 import { PodPool, poolFile } from "./pool.ts";
@@ -53,6 +55,9 @@ export interface RemoteDeps {
   log?: (line: string) => void;
   /** Does `path` name a directory (default: the filesystem) */
   isDirectory?: (path: string) => Promise<boolean>;
+  /** Writes a lease's GPU-hours record (default: the project's ledger) */
+  ledger?: (record: GpuJobRecord) => Promise<void>;
+  now?: () => number;
 }
 
 const USAGE = `Usage: ml-ralph remote-exec --project <dir> --kind job|eval|holdout --cwd <dir> --token <id>
@@ -77,6 +82,45 @@ async function defaultIsDirectory(path: string): Promise<boolean> {
 }
 
 class StepError extends Error {}
+
+/**
+ * Count the lease in the run's GPU-hours ledger: one GPU at the pod's hourly
+ * price from now until the returned function is called, with a heartbeat in
+ * between so a killed process stops accruing. Never throws.
+ */
+async function recordLease(
+  req: RemoteRequest,
+  pod: PodInfo,
+  attempt: number,
+  deps: { ledger: (r: GpuJobRecord) => Promise<void>; now: () => number },
+): Promise<() => Promise<void>> {
+  const startedAt = deps.now();
+  const record: GpuJobRecord = {
+    job_id: attempt > 1 ? `${req.token}-${attempt}` : req.token,
+    run_id: (await readRunId(req.projectPath).catch(() => null)) ?? "",
+    gpus: 1,
+    pid: process.pid,
+    started_at: startedAt,
+    last_seen: startedAt,
+    usd_per_hr: pod.costPerHr,
+    kind: req.kind,
+  };
+  const write = (r: GpuJobRecord) =>
+    deps.ledger(r).catch(() => {
+      // best effort: the next heartbeat or the end writes it again
+    });
+  await write(record);
+  const heartbeat = setInterval(() => {
+    record.last_seen = deps.now();
+    void write(record);
+  }, HEARTBEAT_MS);
+  heartbeat.unref?.();
+  return async () => {
+    clearInterval(heartbeat);
+    const endedAt = deps.now();
+    await write({ ...record, last_seen: endedAt, ended_at: endedAt });
+  };
+}
 
 /** Everything after leasing: the steps on one pod; returns the command's exit code */
 async function onPod(
@@ -160,6 +204,11 @@ export async function runRemote(
     deps.log ?? ((line: string) => process.stderr.write(`[runpod] ${line}\n`));
   const run = deps.run ?? runProc;
   const isDirectory = deps.isDirectory ?? defaultIsDirectory;
+  const ledger = {
+    ledger:
+      deps.ledger ?? ((r: GpuJobRecord) => writeGpuJob(req.projectPath, r)),
+    now: deps.now ?? Date.now,
+  };
   const publicKey = (
     await Bun.file(`${deps.config.ssh_key}.pub`)
       .text()
@@ -176,6 +225,7 @@ export async function runRemote(
       });
       const ssh = pod.ssh as { host: string; port: number };
       log(`running on pod ${pod.id} (${pod.gpu ?? "GPU"})`);
+      const endLease = await recordLease(req, pod, attempt, ledger);
       try {
         return await onPod(
           req,
@@ -192,6 +242,8 @@ export async function runRemote(
         // A pod that stopped itself between the listing and the lease fails its bootstrap: try another once
         if (!(error instanceof StepError) || attempt >= 2) throw error;
         log(`${error.message}; trying another pod`);
+      } finally {
+        await endLease();
       }
     }
   } catch (error) {

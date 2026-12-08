@@ -441,6 +441,35 @@ describe("judgeCandidate", () => {
     expect(tagCalls).toEqual([]);
   });
 
+  test("a background eval of a commit HEAD has since built on promotes that commit", async () => {
+    await logHypothesis();
+    const id = await writeEval();
+    const file = join(dir, ".ml-ralph/evals", id, "metrics.json");
+    const m = await Bun.file(file).json();
+    const scored = "a".repeat(40);
+    await Bun.write(file, JSON.stringify({ ...m, sha: scored }));
+    const asked: string[][] = [];
+    const decision = await judgeCandidate(
+      {
+        projectPath: dir,
+        claimedEvalId: id,
+        iterationStartedAt: LONG_AGO,
+        lockedFiles: lockFiles,
+      },
+      {
+        ...deps(),
+        isAncestor: async (_path, sha, at) => {
+          asked.push([sha, at]);
+          return true;
+        },
+      },
+    );
+    expect(decision.verdict).toBe("promoted");
+    expect(asked).toEqual([[scored, HEAD_REF]]);
+    expect(verifierCalls[0]?.candidateRef).toBe(scored);
+    expect(tagCalls).toEqual([scored]);
+  });
+
   test("promotes the first candidate when it beats baseline_score by more than its std", async () => {
     await logHypothesis();
     const id = await writeEval({ mean: 0.85, std: 0.01 });

@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { GpuJobRecord } from "../gpu-hours.ts";
 import type { PodInfo, RunpodApi } from "./api.ts";
 import { parseExecutor, type RunpodConfig } from "./config.ts";
 import {
@@ -83,6 +84,39 @@ const request = (over: Partial<RemoteRequest> = {}): RemoteRequest => ({
 });
 
 describe("runRemote", () => {
+  test("the lease is counted in the GPU ledger at the pod's price until the command ends", async () => {
+    const s = await setup();
+    const records: GpuJobRecord[] = [];
+    let clock = 1_000;
+    const f = fakeRun([[/ml-ralph-run/, { code: 0 }]]);
+    await runRemote(request({ projectPath: s.dir }), {
+      ...s,
+      run: async (argv, o) => {
+        clock += 3_600_000; // every step takes an hour
+        return f.run(argv, o);
+      },
+      log: () => undefined,
+      isDirectory: async () => true,
+      ledger: async (r) => {
+        records.push({ ...r });
+      },
+      now: () => clock,
+    });
+    expect(records[0]).toMatchObject({
+      job_id: "rx-1",
+      run_id: "",
+      gpus: 1,
+      started_at: 1_000,
+      usd_per_hr: 0.5,
+      kind: "eval",
+    });
+    expect(records[0]?.ended_at).toBeUndefined();
+    const last = records.at(-1);
+    // Ends with the last step, the clean-up after the command
+    expect(last?.ended_at).toBe(clock);
+    expect(clock).toBeGreaterThan(1_000 + 3_600_000);
+  });
+
   test("an eval: bootstrap, mirror, setup, run with the output passed through, clean up, free the pod", async () => {
     const s = await setup();
     const f = fakeRun([[/ml-ralph-run/, { code: 0 }]]);

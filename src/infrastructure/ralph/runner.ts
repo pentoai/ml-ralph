@@ -11,6 +11,7 @@ import {
   runAblationPhase,
 } from "./ablation.ts";
 import { agentBinDir, pathWithBin } from "./agent-bin.ts";
+import { stopBackground } from "./background.ts";
 import {
   type BudgetCaps,
   type BudgetExhaustion,
@@ -57,6 +58,7 @@ import {
   type StreamEvent,
   type ToolCallRef,
 } from "./stream-parse.ts";
+import { readWakeCheckMs, Wakes } from "./wake.ts";
 
 export type { StreamEvent } from "./stream-parse.ts";
 
@@ -154,6 +156,8 @@ export interface RunnerConfig {
   usageLimitPollMs?: number;
   /** When to retry after a usage-limit message (default: a minute after the reset it states; tests) */
   usageLimitResetAt?: (message: string) => number;
+  /** How often the runner checks background tasks while every worker waits on one (default 15 s; tests) */
+  backgroundPollMs?: number;
 }
 
 type CompletionBlockedReason =
@@ -224,6 +228,8 @@ interface WorkerIteration {
   worker: WorkerCtx;
   result: string;
   startedAt: string;
+  /** Evals logged since then are the worker's to hand in (a background eval ends between iterations) */
+  windowStart: string;
 }
 
 const workerTag = (w: WorkerCtx | undefined) =>
@@ -294,6 +300,7 @@ export class RalphRunner {
   private maxAblations = 0;
   /** Ends the run after iterations in a row in which no worker ran an eval */
   private idle = new IdleStop(0);
+  private wakes = new Wakes("", 0);
   private ablation: AblationOutcome | undefined;
   /** Pending from start() until the run has ended and its report is on disk */
   private settled: Promise<void> | null = null;
@@ -379,6 +386,13 @@ export class RalphRunner {
       return;
     }
     this.idle = new IdleStop(maxIdle.value);
+
+    const wakeCheck = await readWakeCheckMs(this.config.projectPath);
+    if (!wakeCheck.ok) {
+      this.config.onError?.(new Error(wakeCheck.error));
+      return;
+    }
+    this.wakes = new Wakes(this.config.projectPath, wakeCheck.value);
 
     const mode = await readSandboxMode(this.config.projectPath);
     if (!mode.ok) {
@@ -477,6 +491,13 @@ export class RalphRunner {
           );
         }
 
+        // Workers whose experiments run in the background sit this round out; with none ready, nothing runs until one is
+        const active = await this.readyWorkers();
+        if (active.length === 0) {
+          if (this.budgetStop) await this.endForBudget(this.budgetStop);
+          break;
+        }
+
         this.currentIteration = i;
         this.config.onIterationStart?.(i);
 
@@ -487,8 +508,7 @@ export class RalphRunner {
         });
 
         this.holdoutNeedles = await loadHoldoutNeedles(this.config.projectPath);
-        // Every worker runs its iteration; the faster one waits here for the other
-        const active = this.workers.filter((w) => w.alive);
+        // Every ready worker runs its iteration; the faster one waits here for the other
         let waiting = active.length;
         const outcomes = await Promise.allSettled(
           active.map(async (w) => {
@@ -538,7 +558,7 @@ export class RalphRunner {
 
         // Candidates are judged one at a time, so the second faces the incumbent the first may have just become
         for (const f of finished) {
-          if (await this.judgeIteration(f.worker, f.result, f.startedAt)) {
+          if (await this.judgeIteration(f.worker, f.result, f.windowStart)) {
             await this.runAblationPhase();
             await this.endRun("completed");
             return;
@@ -572,7 +592,8 @@ export class RalphRunner {
       await this.syncConclusions().catch(() => {
         // best effort: a failed sync must not keep the run from ending
       });
-      // The run is over: no RunPod pod stays up waiting for a command that will not come
+      // The run is over: its background tasks stop, and no RunPod pod stays up waiting for a command that will not come
+      await stopBackground(this.config.projectPath).catch(() => []);
       await this.stopFreePods();
       await removeWorktrees(this.config.projectPath, this.worktrees).catch(
         () => {
@@ -640,10 +661,13 @@ export class RalphRunner {
 
   /** One worker's iteration: prompt, claude, then the budget and conclusions bookkeeping */
   private async runWorkerIteration(w: WorkerCtx): Promise<WorkerIteration> {
+    const background = await this.wakes.notes(w);
+    if (background) w.feedback.push(background);
     const prompt = await this.buildPrompt(w);
     const conclusionsBefore = await readConclusions(w.dir);
     const logLinesBefore = await countLogLines(this.config.projectPath);
     const startedAt = new Date().toISOString();
+    const windowStart = this.wakes.windowStart(w, startedAt);
     let result: string | null = null;
     while (result === null) {
       try {
@@ -662,7 +686,27 @@ export class RalphRunner {
     }
     await this.recordBudget(w);
     await this.enforceConclusions(w, conclusionsBefore, logLinesBefore);
-    return { worker: w, result, startedAt };
+    await this.wakes.settle(w, startedAt);
+    return { worker: w, result, startedAt, windowStart };
+  }
+
+  /** The live workers with a reason to run now; waits while every one waits on background work. [] once the run stops */
+  private readyWorkers(): Promise<WorkerCtx[]> {
+    return this.wakes.ready(
+      this.workers.filter((w) => w.alive),
+      {
+        hinted: (id) => this.hints.has(id),
+        stop: async () => {
+          if (!this.running) return true;
+          await this.refreshGpuHours();
+          const hit = exhaustedCap(this.budgetNow());
+          if (hit) this.stopForBudget(hit);
+          return this.budgetStop !== null;
+        },
+        onWait: (content) => this.config.onOutput?.({ type: "text", content }),
+        pollMs: this.config.backgroundPollMs,
+      },
+    );
   }
 
   /** Wait until a usage limit resets; a stop or an exhausted budget cuts the wait short */

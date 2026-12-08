@@ -68,10 +68,9 @@ test.skipIf(!Bun.which("setsid"))(
   "ml-ralph-run runs the command in its cwd with the env, records then clears its pid, and keeps the exit code",
   async () => {
     const boot = bootstrapScript(7, "/p");
-    const body = installed(boot, "ml-ralph-run").replaceAll(
-      "/tmp/ml-ralph-exec",
-      "$EXEC",
-    );
+    const body = installed(boot, "ml-ralph-run")
+      .replaceAll("/tmp/ml-ralph-exec", "$EXEC")
+      .replaceAll("/workspace/ml-ralph-cache", "$EXEC/cache");
     const dir = (await import("node:os")).tmpdir();
     const exec = `${dir}/rp-run-${Date.now()}`;
     const r = Bun.spawnSync(
@@ -86,15 +85,20 @@ test.skipIf(!Bun.which("setsid"))(
         "--",
         "sh",
         "-c",
-        'echo "$GREETING from $(pwd)"; ls "$EXEC"; exit 4',
+        'echo "$GREETING from $(pwd) cache $ML_RALPH_CACHE_DIR"; ls "$EXEC"; exit 4',
       ],
       { env: { ...process.env, EXEC: exec }, stdout: "pipe", stderr: "pipe" },
     );
     expect(r.exitCode).toBe(4);
+    // No GPU here: the usage line still comes, with zeros for the GPU
+    expect(r.stderr.toString()).toMatch(
+      /^\[pod-usage\] \{"wall_s":\d+,"gpu_util_mean":0\.0,"gpu_util_max":0,"gpu_mem_peak_mib":0,"gpu_mem_total_mib":0,"cpu_load_mean":[\d.]+,"vcpus":[\d.]+\}\n$/m,
+    );
     const out = r.stdout.toString();
     expect(out).toContain("hi there from");
     expect(out).toContain("tok.pid");
     const { readdirSync } = await import("node:fs");
-    expect(readdirSync(exec)).toEqual(["last-active"]);
+    expect(out).toContain(`cache ${exec}/cache`);
+    expect(readdirSync(exec).sort()).toEqual(["cache", "last-active"]);
   },
 );

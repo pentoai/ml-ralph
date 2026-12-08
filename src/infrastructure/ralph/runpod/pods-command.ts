@@ -3,6 +3,8 @@
  * and for a cron job that makes sure none idles
  */
 
+import { readRunId } from "../budget.ts";
+import { readGpuSpend } from "../gpu-hours.ts";
 import { findProjectDir } from "../log-command.ts";
 import { remoteDeps } from "./exec.ts";
 import type { PodPool } from "./pool.ts";
@@ -50,6 +52,14 @@ export async function listPods(
   return `${lines.join("\n")}\nRunning now: $${hourly.toFixed(2)}/h\n`;
 }
 
+/** "This run: 3.20 GPU-hours, $1.89 on pods" while a run is going, else nothing */
+export async function runSpend(projectPath: string): Promise<string> {
+  const runId = await readRunId(projectPath);
+  if (!runId) return "";
+  const spend = await readGpuSpend(projectPath, runId);
+  return `This run: ${spend.gpuHours.toFixed(2)} GPU-hours, $${spend.podUsd.toFixed(2)} on pods\n`;
+}
+
 function parse(args: string[]): { action: string; project?: string } | string {
   let action = "list";
   let project: string | undefined;
@@ -75,7 +85,9 @@ export async function runPodsCommand(
   const deps = await remoteDeps(project);
   if (typeof deps === "string") return fail(deps);
   try {
-    if (parsed.action === "list") return ok(await listPods(deps.pool));
+    if (parsed.action === "list") {
+      return ok(`${await listPods(deps.pool)}${await runSpend(project)}`);
+    }
     const stopped = await deps.pool.reap({ all: parsed.action === "stop" });
     return ok(
       stopped.length === 0

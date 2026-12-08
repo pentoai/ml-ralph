@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { BACKGROUND_RESULT_ENV } from "./background-env.ts";
 import { runEvalCommand } from "./eval-command.ts";
 import { lockEvalContract } from "./eval-lock.ts";
 import {
@@ -14,6 +15,7 @@ import {
   type EvalMetricsOk,
   readEvalMetrics,
 } from "./eval-metrics.ts";
+import { runGit } from "./git.ts";
 import { clearStoredLock } from "./lock-store.ts";
 
 /** The candidate file's content picks the behaviour; every call is recorded in calls.jsonl */
@@ -26,14 +28,18 @@ ap.add_argument("--seed", type=int)
 a = ap.parse_args()
 ED = os.environ["ML_RALPH_EVAL_DIR"]
 with open(os.path.join(ED, "calls.jsonl"), "a") as f:
-    f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "script": os.path.abspath(__file__)}) + "\\n")
+    f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "script": os.path.abspath(__file__), "cache": os.environ.get("ML_RALPH_CACHE_DIR")}) + "\\n")
 mode = open(a.candidate).read().strip()
 if mode == "ok":
     print("training noise")
     print(json.dumps({"score": 0.5 + a.seed / 10}))
 elif mode == "crash":
     sys.stderr.write("boom: bad shape\\n")
+    sys.stderr.write('[pod-usage] {"wall_s":1,"gpu_util_mean":0,"gpu_util_max":0,"gpu_mem_peak_mib":0,"gpu_mem_total_mib":0,"cpu_load_mean":0,"vcpus":1}\\n')
     sys.exit(3)
+elif mode == "pod":
+    sys.stderr.write('[pod-usage] {"wall_s":120,"gpu_util_mean":12.0,"gpu_util_max":40,"gpu_mem_peak_mib":2048,"gpu_mem_total_mib":49152,"cpu_load_mean":3.5,"vcpus":8}\\n')
+    print(json.dumps({"score": 0.8}))
 elif mode == "garbage":
     print("not json")
 elif mode == "no-score":
@@ -94,7 +100,13 @@ const calls = async () => {
     .trim()
     .split("\n")
     .map(
-      (l) => JSON.parse(l) as { argv: string[]; cwd: string; script: string },
+      (l) =>
+        JSON.parse(l) as {
+          argv: string[];
+          cwd: string;
+          script: string;
+          cache: string | null;
+        },
     );
 };
 
@@ -119,6 +131,33 @@ afterEach(async () => {
 });
 
 describe("success", () => {
+  test("in the background, scores the committed candidate from a snapshot of its commit", async () => {
+    await setup();
+    const git = (...args: string[]) => runGit(dir, args);
+    await git("init", "-q");
+    await git("config", "user.email", "t@t");
+    await git("config", "user.name", "t");
+    await Bun.write(join(dir, ".gitignore"), ".ml-ralph/\n");
+    await candidate("ok");
+    await git("add", ".");
+    await git("commit", "-qm", "candidate");
+    const result = await runEvalCommand(["cand.txt"], {
+      cwd: dir,
+      env: { [BACKGROUND_RESULT_ENV]: join(dir, "bg-9.result.json") },
+    });
+    expect(result.code).toBe(0);
+    const [first] = await calls();
+    expect(first?.cwd).toEndWith(".ml-ralph/snapshots/bg-9");
+    // The cache outlives the snapshot: it is the project's
+    expect(first?.cache).toBe(join(dir, ".ml-ralph/cache"));
+    expect(first?.argv).toContain(join(first?.cwd ?? "", "cand.txt"));
+    // Recorded as the candidate's own path, and the snapshot is gone
+    expect(result.metrics?.candidate).toBe("cand.txt");
+    expect(await Bun.file(join(first?.cwd ?? "", "cand.txt")).exists()).toBe(
+      false,
+    );
+  });
+
   test("runs evaluate.py once per seed and writes metrics.json", async () => {
     await setup();
     const result = await runEvalCommand([await candidate("ok")], { cwd: dir });
@@ -155,13 +194,33 @@ describe("success", () => {
     expect(onDisk.split).toBe("cv_5fold");
     expect(onDisk.status).toBe("ok");
     expect(onDisk.scores).toEqual([
-      { seed: 0, score: 0.5 },
-      { seed: 1, score: 0.6 },
-      { seed: 2, score: 0.7 },
+      { seed: 0, score: 0.5, seconds: expect.any(Number) },
+      { seed: 1, score: 0.6, seconds: expect.any(Number) },
+      { seed: 2, score: 0.7, seconds: expect.any(Number) },
     ]);
     expect(onDisk.mean).toBeCloseTo(0.6, 10);
     expect(onDisk.std).toBeCloseTo(0.1, 10);
     expect(await readEvalMetrics(dir, metrics.eval_id)).toEqual(onDisk);
+  });
+
+  test("a seed run on a pod records how busy the pod was, and says it", async () => {
+    await setup();
+    const result = await runEvalCommand([await candidate("pod")], { cwd: dir });
+    const metrics = result.metrics as EvalMetricsOk;
+    expect(metrics.scores[0]?.pod).toEqual({
+      wall_s: 120,
+      gpu_util_mean: 12,
+      gpu_util_max: 40,
+      gpu_mem_peak_mib: 2048,
+      gpu_mem_total_mib: 49152,
+      cpu_load_mean: 3.5,
+      vcpus: 8,
+    });
+    expect(result.stdout).toContain(
+      "seed 0 time: 2.0 min on the pod; GPU busy 12% on average (max 40%), GPU memory peak 2.0 of 48.0 GB; CPUs busy 3.5 of 8",
+    );
+    const local = await runEvalCommand([await candidate("ok")], { cwd: dir });
+    expect(local.stdout).toMatch(/seed 2 time: \d+\.\d min\n/);
   });
 
   test("logs an eval event carrying the eval_id", async () => {
@@ -248,6 +307,8 @@ describe("failure", () => {
     expect(metrics.status).toBe("failed");
     expect(metrics.reason).toContain("exited with code 3");
     expect(metrics.reason).toContain("boom: bad shape");
+    // The pod's usage line is not part of the evaluator's error
+    expect(metrics.reason).not.toContain("pod-usage");
     const raw = (await Bun.file(
       join(dir, EVALS_DIR, metrics.eval_id, "metrics.json"),
     ).json()) as Record<string, unknown>;
@@ -379,7 +440,9 @@ describe("refusal", () => {
     for (const flag of ["--help", "-h"]) {
       const help = await runEvalCommand([flag], { cwd: dir });
       expect(help.code).toBe(0);
-      expect(help.stdout).toContain("Usage: ml-ralph eval <path>");
+      expect(help.stdout).toContain(
+        "Usage: ml-ralph eval [--background] <path>",
+      );
     }
     expect(await calls()).toEqual([]);
   });

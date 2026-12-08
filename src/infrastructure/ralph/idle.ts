@@ -2,13 +2,15 @@
  * Idle iterations - a run ends when its agents stop experimenting
  *
  * An iteration is idle when no worker ran `ml-ralph eval` (or `tune`, which
- * logs an eval per trial) and no training job is still running. Agents that
+ * logs an eval per trial), no training job is still running and no
+ * background task (`--background`) was started or still runs. Agents that
  * decide the results have plateaued otherwise spend the remaining iterations
  * ending each one in seconds; after `max_idle_iterations` idle iterations in a
  * row the runner ends the run instead. A hint resets the count: the operator
  * has just given the agents something new to try.
  */
 
+import { readBackground } from "./background.ts";
 import { readConfigCount } from "./config-count.ts";
 import { readActiveJobs } from "./jobs.ts";
 import { readLogFile } from "./log-parser.ts";
@@ -23,7 +25,7 @@ export const readMaxIdleIterations = (projectPath: string) =>
     DEFAULT_MAX_IDLE_ITERATIONS,
   );
 
-/** No eval logged since the iteration started, and no training job still running */
+/** No eval logged since the iteration started, no training job still running, no background task started or running */
 export async function iterationWasIdle(
   projectPath: string,
   startedAt: string,
@@ -33,6 +35,10 @@ export async function iterationWasIdle(
     (e) => e.type === "eval" && typeof e.ts === "string" && e.ts >= startedAt,
   );
   if (evaluated) return false;
+  const tasks = await readBackground(projectPath);
+  if (tasks.some((t) => t.state === "running" || t.started_at >= startedAt)) {
+    return false;
+  }
   const jobs = await readActiveJobs(projectPath).catch(() => []);
   return jobs.length === 0;
 }
