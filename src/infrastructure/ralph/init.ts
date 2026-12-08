@@ -5,6 +5,7 @@
 import { mkdir } from "node:fs/promises";
 import { createDefaultConfig } from "../../domain/types/index.ts";
 import { JsonFileStore } from "../file-store/index.ts";
+import { stampRalphMd } from "./ralph-md.ts";
 import {
   AGENTS_MD,
   CLAUDE_MD,
@@ -74,7 +75,13 @@ export async function initRalph(options: InitOptions): Promise<InitResult> {
   try {
     await mkdir(mlRalphDir, { recursive: true });
 
-    await writeFile(`${mlRalphDir}/RALPH.md`, RALPH_MD);
+    const ralphMd = `${mlRalphDir}/RALPH.md`;
+    await writeFile(ralphMd, RALPH_MD);
+    // A RALPH.md just written from the template can be updated by later versions
+    if (filesCreated.includes(ralphMd)) {
+      await stampRalphMd(projectPath);
+      filesCreated.push(`${mlRalphDir}/RALPH.md.sha256`);
+    }
     await writeFile(`${projectPath}/CLAUDE.md`, CLAUDE_MD);
     await writeFile(`${projectPath}/AGENTS.md`, AGENTS_MD);
 

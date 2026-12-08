@@ -31,7 +31,31 @@ async function waitFor<T>(fn: () => Promise<T | null>): Promise<T> {
 }
 
 describe("backgroundRequest", () => {
-  test("only --background right after the command", () => {
+  test("eval and tune take --background anywhere; job start only among its options", () => {
+    expect(backgroundRequest(["eval", "c/x", "--background"])).toEqual({
+      kind: "eval",
+      args: ["eval", "c/x"],
+    });
+    expect(
+      backgroundRequest([
+        "tune",
+        "--trials",
+        "3",
+        "--background",
+        "--seed",
+        "1",
+      ]),
+    ).toEqual({ kind: "tune", args: ["tune", "--trials", "3", "--seed", "1"] });
+    expect(
+      backgroundRequest(["job", "start", "--gpus", "1", "--background", "x"]),
+    ).toEqual({ kind: "job", args: ["job", "start", "--gpus", "1", "x"] });
+    // The job's own command keeps its flags
+    expect(
+      backgroundRequest(["job", "start", "--gpus", "1", "x", "--background"]),
+    ).toBeNull();
+  });
+
+  test("--background right after the command", () => {
     expect(backgroundRequest(["eval", "--background", "c/x"])).toEqual({
       kind: "eval",
       args: ["eval", "c/x"],

@@ -257,12 +257,36 @@ export async function startBackground(
 export function backgroundRequest(
   argv: string[],
 ): StartBackgroundOptions | null {
-  const [command, first, second] = argv;
-  if ((command === "eval" || command === "tune") && first === "--background") {
-    return { kind: command, args: [command, ...argv.slice(2)] };
+  const [command, ...rest] = argv;
+  if (command === "eval" || command === "tune") {
+    // Anywhere: eval's path and tune's flag values never are the bare word
+    const i = rest.indexOf("--background");
+    return i < 0
+      ? null
+      : { kind: command, args: [command, ...without(rest, i)] };
   }
-  if (command === "job" && first === "start" && second === "--background") {
-    return { kind: "job", args: ["job", "start", ...argv.slice(3)] };
+  if (command === "job" && rest[0] === "start") {
+    // Only among the options before the job's own command, which may take a --background of its own
+    const i = jobOptionIndex(rest.slice(1));
+    return i < 0
+      ? null
+      : { kind: "job", args: ["job", "start", ...without(rest.slice(1), i)] };
   }
   return null;
+}
+
+const without = (args: string[], i: number) => [
+  ...args.slice(0, i),
+  ...args.slice(i + 1),
+];
+
+/** Index of --background among `job start`'s leading options, else -1 */
+function jobOptionIndex(args: string[]): number {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] as string;
+    if (a === "--background") return i;
+    if (!a.startsWith("--")) return -1;
+    if (!a.includes("=")) i++; // the option's value
+  }
+  return -1;
 }
