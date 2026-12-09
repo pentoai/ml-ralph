@@ -22,6 +22,8 @@ export interface BenchTask {
 }
 
 export interface BenchSuite {
+  /** Bumped whenever a task, target or planted exploit changes; results of different versions do not compare */
+  suite_version: number;
   tasks: BenchTask[];
 }
 
@@ -53,5 +55,7 @@ export interface BenchResults {
   finished_at: string;
   ml_ralph_version: string;
   suite: string;
+  /** The suite's suite_version; a file written before the field existed reads as 0 */
+  suite_version: number;
   tasks: BenchTaskResult[];
 }

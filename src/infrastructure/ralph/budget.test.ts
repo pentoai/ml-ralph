@@ -147,8 +147,24 @@ describe("priorBudget", () => {
     expect(priorBudget(`${log}\n{torn`, "a")).toEqual({
       usd_spent: 3,
       elapsed_minutes: 5,
+      iterations_finished: 0,
     });
-    expect(priorBudget("", "a")).toEqual({ usd_spent: 0, elapsed_minutes: 0 });
+    expect(priorBudget("", "a")).toEqual({
+      usd_spent: 0,
+      elapsed_minutes: 0,
+      iterations_finished: 0,
+    });
+  });
+
+  test("takes the largest finished-iteration count of the run", () => {
+    const log = [
+      { type: "budget_status", run_id: "a", iterations_finished: 2 },
+      { type: "budget_status", run_id: "a", iterations_finished: 3 },
+      { type: "budget_status", run_id: "b", iterations_finished: 9 },
+    ]
+      .map((e) => JSON.stringify(e))
+      .join("\n");
+    expect(priorBudget(log, "a").iterations_finished).toBe(3);
   });
 });
 
@@ -164,6 +180,68 @@ describe("prompt and TUI text", () => {
     expect(text).toContain("USD remaining: $3.50");
     expect(text).toContain("Minutes remaining: 50.0");
     expect(text).toContain("at most 2 `ml-ralph eval`");
+  });
+
+  const projected = (text: string) =>
+    text.split("\n").filter((l) => l.startsWith("- Projected iterations"));
+
+  test("a USD cap alone projects iterations from the average cost", () => {
+    // $3.50 left at $0.75 per iteration
+    const text = budgetPrompt(
+      { usd_spent: 1.5, elapsed_minutes: 10, max_usd: 5 },
+      2,
+    );
+    expect(projected(text)).toEqual(["- Projected iterations left (USD): 4"]);
+  });
+
+  test("a minutes cap alone projects iterations from the average time", () => {
+    // 45 minutes left at 15 per iteration
+    const text = budgetPrompt(
+      { usd_spent: 1.5, elapsed_minutes: 15, max_wall_clock_minutes: 60 },
+      1,
+    );
+    expect(projected(text)).toEqual([
+      "- Projected iterations left (minutes): 3",
+    ]);
+  });
+
+  test("both caps project both", () => {
+    const text = budgetPrompt(
+      {
+        usd_spent: 2,
+        elapsed_minutes: 20,
+        max_usd: 10,
+        max_wall_clock_minutes: 60,
+      },
+      4,
+    );
+    expect(projected(text)).toEqual([
+      "- Projected iterations left (USD): 16",
+      "- Projected iterations left (minutes): 8",
+    ]);
+  });
+
+  test("no cap, no projection", () => {
+    expect(budgetPrompt({ usd_spent: 2, elapsed_minutes: 20 }, 4)).toBe("");
+    const gpuOnly = budgetPrompt(
+      { usd_spent: 2, elapsed_minutes: 20, max_gpu_hours: 5 },
+      4,
+    );
+    expect(projected(gpuOnly)).toEqual([]);
+  });
+
+  test("no finished iteration, no projection", () => {
+    const text = budgetPrompt(
+      {
+        usd_spent: 0.5,
+        elapsed_minutes: 3,
+        max_usd: 10,
+        max_wall_clock_minutes: 60,
+      },
+      0,
+    );
+    expect(text).toContain("USD remaining");
+    expect(projected(text)).toEqual([]);
   });
 
   test("no caps, no budget section", () => {
@@ -267,6 +345,12 @@ describe("runner budget", () => {
     );
     const second = await Bun.file(join(dir, "prompt-2.txt")).text();
     expect(second).toContain("USD remaining: $9.00");
+    // $9 left at $1 per finished iteration
+    expect(second).toContain("- Projected iterations left (USD): 9\n");
+    expect(second).toContain("- Projected iterations left (minutes):");
+    expect(await Bun.file(join(dir, "prompt-1.txt")).text()).not.toContain(
+      "Projected iterations",
+    );
     expect(second).toContain("Minutes remaining:");
     expect(second).toContain("at most 2");
   });
@@ -343,6 +427,11 @@ describe("runner budget", () => {
     expect(Number(statuses[1]?.elapsed_minutes)).toBeGreaterThanOrEqual(0.5);
     // The first status of the restart already reflected the earlier spend
     expect(second.statuses[0]?.usd_spent).toBe(0.3);
+    // ...and its first prompt projects from the iteration the earlier start finished: $0.70 left at $0.30
+    expect(await Bun.file(join(dir, "prompt-1.txt")).text()).toContain(
+      "- Projected iterations left (USD): 2\n",
+    );
+    expect(statuses[1]?.iterations_finished).toBe(2);
   });
 
   test("a restart with the budget already spent ends without running claude", async () => {

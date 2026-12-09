@@ -287,7 +287,11 @@ export class RalphRunner {
   private pinnedHashes: EvalLock["files"] | null = null;
   private budgetCaps: BudgetCaps = {};
   private budgetRunId = "";
-  private budgetBase = { usd_spent: 0, elapsed_minutes: 0 };
+  private budgetBase = {
+    usd_spent: 0,
+    elapsed_minutes: 0,
+    iterations_finished: 0,
+  };
   private budgetStartedAt = 0;
   private budgetUsd = 0;
   /** GPU-hours of this run's jobs as of the last ledger read */
@@ -893,6 +897,7 @@ export class RalphRunner {
         type: "budget_status",
         run_id: this.budgetRunId,
         iteration: this.currentIteration,
+        iterations_finished: this.iterationsFinished(),
         ...status,
       },
       w,
@@ -956,6 +961,15 @@ export class RalphRunner {
     );
     this.critiqueLinesCounted = Math.max(this.critiqueLinesCounted, seen.lines);
     this.budgetUsd += seen.usd;
+  }
+
+  /**
+   * Iterations of the whole run whose session has ended, including earlier
+   * starts. A budget_status logged during an iteration is written after its
+   * session ended, so the current one counts.
+   */
+  private iterationsFinished(): number {
+    return this.budgetBase.iterations_finished + this.currentIteration;
   }
 
   /** Spend and elapsed time of the whole run, including what earlier starts recorded */
@@ -1328,7 +1342,11 @@ export class RalphRunner {
         this.config.projectPath,
         this.mergedConclusions ?? undefined,
       )) +
-      budgetPrompt(this.budgetNow()) +
+      // The prompt is built as this iteration starts, so it is not finished yet
+      budgetPrompt(
+        this.budgetNow(),
+        Math.max(0, this.iterationsFinished() - 1),
+      ) +
       this.consumeFeedback(w) +
       (this.consumeHints(w) ?? "")
     );
