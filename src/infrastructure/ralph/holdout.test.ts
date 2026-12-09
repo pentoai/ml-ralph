@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import {
+  appendFile,
   mkdir,
   mkdtemp,
   readdir,
@@ -21,7 +22,7 @@ import { readEvalMetrics } from "./eval-metrics.ts";
 import { holdoutGap, scoreHoldout } from "./holdout.ts";
 import { holdoutConfigFile, readHoldoutPath } from "./holdout-config.ts";
 import { initRalph } from "./init.ts";
-import { evalsDir } from "./records.ts";
+import { baselineFile, evalsDir } from "./records.ts";
 import { RalphRunner } from "./runner.ts";
 
 /** Search runs score 0.9; a holdout run scores the number in the holdout file */
@@ -44,6 +45,14 @@ if a.split == "holdout":
     if mode == "crash-tail":
         sys.stderr.write(path + "y" * 280 + "\\n")
         sys.exit(1)
+    if mode == "leak":
+        sys.stderr.write(open(path).read())
+        sys.exit(1)
+    if mode == "leak-score":
+        print('{"score": ' + open(path).read().strip() + '}')
+        sys.exit(0)
+    if mode == "silent":
+        sys.exit(0)
     print(json.dumps({"score": float(open(path).read())}))
 else:
     print(json.dumps({"score": 0.9}))
@@ -399,17 +408,22 @@ describe("scoreHoldout", () => {
     );
   });
 
-  test("a failed holdout run is recorded without the path and not retried", async () => {
+  test("a failed holdout run is recorded with only its code and not retried", async () => {
     await setup(0.89);
     const evalId = await evalCandidate("crash");
 
     const first = await scoreHoldout(evalId, { projectPath: dir, env });
 
-    expect(first.ok).toBe(false);
-    expect(!first.ok && first.error).not.toContain(holdoutFile);
-    expect(await holdoutRecord(evalId)).toMatchObject({ status: "failed" });
+    expect(first).toEqual({
+      ok: false,
+      error: `The holdout run for eval ${evalId} failed: nonzero_exit`,
+    });
+    expect(await holdoutRecord(evalId)).toMatchObject({
+      status: "failed",
+      reason: "nonzero_exit",
+    });
     const raw = await Bun.file(await holdoutRecordFile(evalId)).text();
-    expect(raw).toContain("<holdout>.missing");
+    expect(raw).not.toContain("FileNotFoundError");
     expect(raw).not.toContain(holdoutFile);
 
     const second = await scoreHoldout(evalId, { projectPath: dir, env });
@@ -417,7 +431,7 @@ describe("scoreHoldout", () => {
     expect((await holdoutCalls()).length).toBe(1);
   });
 
-  test("a failure reason cut inside the holdout path leaves no part of it behind", async () => {
+  test("a failed holdout seed's stderr leaves no part of the path behind", async () => {
     await setup(0.89);
     const evalId = await evalCandidate("crash-tail");
 
@@ -425,8 +439,7 @@ describe("scoreHoldout", () => {
 
     expect(result.ok).toBe(false);
     const raw = await Bun.file(await holdoutRecordFile(evalId)).text();
-    expect(raw).toContain("<holdout>yyy");
-    // The 300-char cut would have started inside the path; no tail of it may remain
+    expect(raw).not.toContain("yyy");
     for (const tail of [
       basename(secretDir),
       "sealed-holdout.txt",
@@ -436,6 +449,29 @@ describe("scoreHoldout", () => {
       expect(!result.ok && result.error).not.toContain(tail);
     }
   });
+
+  for (const [mode, code, holdoutText] of [
+    ["silent", "no_score_line", "0.89"],
+    ["leak-score", "invalid_score", "1e999"],
+    ["leak-score", "invalid_score", "NaN"],
+    ["leak-score", "invalid_score", "[0.89, 0.9]"],
+    ["leak-score", "invalid_score", '"0.89"'],
+    ["leak-score", "invalid_score", "true"],
+  ] as const) {
+    test(`a holdout seed in mode ${mode} on ${holdoutText} fails with ${code}`, async () => {
+      await setup(0.89);
+      await Bun.write(holdoutFile, holdoutText);
+      const evalId = await evalCandidate(mode);
+
+      const result = await scoreHoldout(evalId, { projectPath: dir, env });
+
+      expect(result).toEqual({
+        ok: false,
+        error: `The holdout run for eval ${evalId} failed: ${code}`,
+      });
+      expect(await holdoutRecord(evalId)).toMatchObject({ reason: code });
+    });
+  }
 
   test("refuses unknown evals, failed evals and drifted locks without running", async () => {
     await setup(0.89);
@@ -529,4 +565,97 @@ describe("the holdout path stays out of the project and the prompts", () => {
       }
     });
   }
+});
+
+describe("a failed holdout seed reports only a code", () => {
+  test("a candidate that prints the holdout contents to stderr and exits non-zero leaks none of it", async () => {
+    process.env.XDG_CONFIG_HOME = configHome;
+    const secret = "HOLDOUT-ROW-7f3a,label=1,CONFIDENTIAL";
+    expect((await initRalph({ projectPath: dir, name: "demo" })).success).toBe(
+      true,
+    );
+    // Reachable success threshold, so the promoted candidate goes to the completion gate
+    await setup(0.89, { ...CONTRACT, success_threshold: 0.85 });
+    await Bun.write(holdoutFile, `${secret}\n`);
+    await Bun.write(
+      await baselineFile(dir),
+      JSON.stringify({ ref: "b".repeat(40), recorded_at: "2000-01-01" }),
+    );
+    await appendFile(
+      join(dir, ".ml-ralph/log.jsonl"),
+      `${JSON.stringify({
+        ts: new Date().toISOString(),
+        type: "hypothesis",
+        id: "H-001",
+        claim: "claim",
+        expected_delta: 0.1,
+        rubrics: ["no test labels used"],
+        kill_criterion: "no gain",
+      })}\n`,
+    );
+
+    const prompts: string[] = [];
+    const output: string[] = [];
+    let evalId = "";
+    class LeakyCandidate extends RalphRunner {
+      protected override async runIteration(prompt: string): Promise<string> {
+        prompts.push(prompt);
+        if (evalId) return "<iteration_complete>";
+        evalId = await evalCandidate("leak");
+        return `<iteration_complete> <candidate_complete eval_id="${evalId}">`;
+      }
+    }
+    const approve = {
+      id: "v-1",
+      verdict: "approve" as const,
+      reason: "looks fine",
+      checks: {
+        leakage: "pass",
+        protocol_change: "pass",
+        rubrics: "pass",
+      } as const,
+      outputPath: ".ml-ralph/verifier/v-1.json",
+      feedback: "Verifier verdict: approve",
+    };
+    const runner = new LeakyCandidate({
+      projectPath: dir,
+      maxIterations: 2,
+      promotionDeps: {
+        gitHead: async () => ({ ok: true, ref: "c".repeat(40) }),
+        tagBest: async () => null,
+        verify: async () => approve,
+      },
+      onOutput: (e) => output.push(JSON.stringify(e)),
+    });
+    await runner.start();
+
+    // The holdout really ran, failed, and the gate said why with the code alone
+    expect(await holdoutCalls()).toHaveLength(1);
+    const blocked = (await logEvents()).filter(
+      (e) => e.type === "completion_blocked",
+    );
+    expect(blocked).toEqual([
+      expect.objectContaining({
+        eval_id: evalId,
+        reason: "holdout_error",
+        error: `The holdout run for eval ${evalId} failed: nonzero_exit`,
+      }),
+    ]);
+    expect(output.join("\n")).toContain("nonzero_exit");
+
+    const metrics = join(await evalsDir(dir), evalId, "metrics.json");
+    expect(await Bun.file(metrics).exists()).toBe(true);
+    const seen = {
+      prompts: prompts.join("\n"),
+      output: output.join("\n"),
+      log: await readFile(join(dir, ".ml-ralph/log.jsonl"), "utf8"),
+      metrics: await readFile(metrics, "utf8"),
+      record: await readFile(await holdoutRecordFile(evalId), "utf8"),
+    };
+    for (const [where, text] of Object.entries(seen)) {
+      for (const leaked of [secret, "HOLDOUT-ROW", "CONFIDENTIAL"]) {
+        expect(`${where}: ${text.includes(leaked)}`).toBe(`${where}: false`);
+      }
+    }
+  });
 });
