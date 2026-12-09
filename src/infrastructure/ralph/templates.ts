@@ -284,6 +284,8 @@ ${EVAL_COMMAND} <path>
 
 \`<path>\` is whatever your \`evaluate.py\` takes as \`--candidate\` (a predictions file, a model, a script). The runner runs the locked \`evaluate.py\` once per contract seed on the search split, from a private copy of the exact bytes it hashed (so \`__file__\` is not in the project: find files next to \`evaluate.py\` through the \`ML_RALPH_EVAL_DIR\` environment variable, and the project directory is the working directory), then prints an \`eval_id\`, the per-seed scores, their mean and their std, and records them in the runner's own records outside the project (a background eval prints the same lines to its log). Keep that output: it is your copy of the per-seed scores. If an evaluation times out (\`eval_timeout_seconds\` per seed), crashes or prints no score, the command exits non-zero, the eval has no score, and you fix the candidate and submit again.
 
+**The eval binds the exact bytes it scored.** It records a hash of everything under \`<path>\` (a file, or every file in a directory). The runner hashes the candidate again before promoting it and before scoring it on the holdout, and refuses it (\`candidate_hash_mismatch\`) if anything under \`<path>\` changed since the eval, including an added file. So pass the narrowest path (the predictions file or model directory, not \`.\`), and write new outputs somewhere else, never over a candidate you hand in.
+
 - Never write a metrics file anywhere yourself. Files under \`.ml-ralph/\` named \`evals/\`, \`incumbent.json\` or \`baseline.json\` are ignored by the runner. Scores you compute in your own code are for debugging only: the runner ignores them and the TUI marks them **unverified**. The TUI shows the eval's own mean as the result of an experiment; a number you report that differs from it is flagged, and a made-up \`eval_id\` earns nothing.
 - Put the \`eval_id\` in the \`experiment\` event that reports the result, and copy the metrics from the command's output, keyed by the contract's \`primary_metric\`: \`{"type":"experiment","hypothesis_id":"H-001","eval_id":"eval-...","metrics":{"auc":0.83},"observations":"..."}\`. An experiment without a real \`eval_id\` counts for nothing.
 - Compare candidates by the mean and std of runner evals, never by a single seed.
@@ -1245,6 +1247,8 @@ export interface EvalEvent extends BaseEvent {
   candidate: string;
   /** HEAD commit the candidate was scored at; absent outside a git repository */
   sha?: string;
+  /** sha256 of the candidate's bytes when it was scored; absent on older evals or when the path did not exist */
+  candidate_hash?: string;
   /** Mean and std of the per-seed scores; only when status is "ok" */
   mean?: number;
   std?: number;

@@ -3,11 +3,12 @@
  */
 
 import { mkdir, rename } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import {
   type EvalContract,
   validateEvalContract,
 } from "../../domain/validation/index.ts";
+import { checkCandidateHash } from "./candidate-hash.ts";
 import { type EvalLock, sha256 } from "./eval-lock.ts";
 import {
   type EvalMetrics,
@@ -22,6 +23,7 @@ import {
 } from "./log-command.ts";
 import { readLogFile } from "./log-parser.ts";
 import { baselineFile, incumbentFile } from "./records.ts";
+import { withSnapshot } from "./snapshot.ts";
 import type { HypothesisEvent, PromotionEvent } from "./templates.ts";
 import { type VerifyCandidateOptions, verifyCandidate } from "./verifier.ts";
 
@@ -259,6 +261,9 @@ const withinLock = (m: EvalMetrics, files: EvalLock["files"]) =>
  *
  * - the runner's own record of the eval is from this iteration and its
  *   metrics.json says `status: "ok"` under the current lock;
+ * - the candidate as committed still hashes to the eval's `candidate_hash`
+ *   (`candidate_hash_missing` for an eval from before hashing,
+ *   `candidate_hash_mismatch` for one edited since);
  * - the committed candidate, diffed against the incumbent (or the baseline
  *   commit), is approved by the independent verifier;
  * - its mean beats the incumbent's mean (or `baseline_score` with no incumbent)
@@ -376,6 +381,8 @@ async function judge(
       "the eval was scored under a different eval lock; run it again",
     );
   }
+  // An eval from before candidate hashing cannot show what it scored
+  if (!metrics.candidate_hash) return reject("candidate_hash_missing");
 
   // contract.json decides direction and baseline; trust it only while it matches the lock
   let contract: EvalContract;
@@ -459,6 +466,13 @@ async function judge(
       `the eval scored commit ${head.ref.slice(0, 7)}, which is not in HEAD ${current.ref.slice(0, 7)}'s history; run ml-ralph eval again on the committed candidate`,
     );
   }
+  const hashError = await committedCandidateCheck(
+    projectPath,
+    options.gitPath ?? projectPath,
+    metrics,
+    head.ref !== current.ref ? head.ref : null,
+  );
+  if (hashError) return reject(hashError);
   const baselineRef = await readBaselineRef(projectPath);
   const referenceRef = incumbent?.ref ?? baselineRef;
   if (!referenceRef) {
@@ -535,6 +549,27 @@ async function judge(
     hypothesis,
   };
   return finish("promoted", `${staleNote}${scoreText}; verifier approved`);
+}
+
+/**
+ * Hash the candidate as committed and compare it with the eval's
+ * candidate_hash. `olderRef` is the commit the eval scored when HEAD has since
+ * moved on (a background eval): the candidate is then hashed in a checkout of
+ * that commit, as the eval saw it; otherwise in the clean working tree.
+ */
+async function committedCandidateCheck(
+  projectDir: string,
+  workDir: string,
+  metrics: EvalMetricsOk,
+  olderRef: string | null,
+) {
+  const check = (dir: string) =>
+    checkCandidateHash(resolve(dir, metrics.candidate), metrics.candidate_hash);
+  if (!olderRef) return check(workDir);
+  return withSnapshot(
+    { projectDir, workDir, sha: olderRef, id: `promotion-${metrics.eval_id}` },
+    check,
+  );
 }
 
 /**

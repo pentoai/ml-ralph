@@ -13,6 +13,7 @@ import {
 import { BACKGROUND_RESULT_ENV } from "./background-env.ts";
 import { claimExperiment, experimentCapFor, readBudgetCaps } from "./budget.ts";
 import { CACHE_DIR_ENV, localCacheDir } from "./cache-dir.ts";
+import { hashCandidate } from "./candidate-hash.ts";
 import {
   describeEvalChanges,
   type EvalLock,
@@ -636,6 +637,8 @@ export async function scoreCandidate(
   const candidate =
     rel.startsWith("..") || isAbsolute(rel) ? candidatePath : rel;
 
+  // The bytes about to be scored; promotion and holdout scoring refuse the candidate once they change
+  const candidateHash = await hashCandidate(candidatePath);
   const base = {
     eval_id: newEvalId(),
     contract_hash: lock.files["contract.json"],
@@ -644,6 +647,7 @@ export async function scoreCandidate(
     split,
     created_at: new Date().toISOString(),
     sha,
+    ...(candidateHash ? { candidate_hash: candidateHash } : {}),
   };
 
   const run: Awaited<ReturnType<typeof runEvaluatorSeeds>> = o.failure
@@ -677,6 +681,7 @@ export async function scoreCandidate(
     status: metrics.status,
     candidate,
     ...(sha ? { sha } : {}),
+    ...(candidateHash ? { candidate_hash: candidateHash } : {}),
     ...(metrics.status === "ok"
       ? { mean: metrics.mean, std: metrics.std }
       : { reason: metrics.reason }),

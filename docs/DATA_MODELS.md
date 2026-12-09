@@ -459,6 +459,8 @@ interface EvalMetricsBase {
   candidate: string; // The <path> argument: project-relative when inside the project
   split: string; // The contract's search_split
   created_at: string; // ISO timestamp
+  sha: string | null; // HEAD commit the candidate was scored at; null outside git
+  candidate_hash?: string; // sha256 of the candidate before it was scored: a file's bytes, or every file under a directory as sorted relative path + bytes (.git, .ml-ralph, __pycache__ excepted); absent on evals from before hashing or when the path did not exist
 }
 
 interface EvalMetricsOk extends EvalMetricsBase {
@@ -479,7 +481,9 @@ interface EvalMetricsFailed extends EvalMetricsBase {
 
 `ml-ralph eval` runs a private copy of `evaluate.py` (the bytes it just checked against `lock.json`; the project's file is not read again) as `python <copy> --candidate <path> --split <search_split> --seed <seed>` from the project directory once per contract seed, and reads a JSON object with a numeric `score` from the last non-empty line of stdout. Each run is killed (with the process group it started) after the contract's `eval_timeout_seconds` (3600 if unset). The first seed that times out, exits non-zero or prints no usable score ends the eval: `metrics.json` gets `status: "failed"` and a `reason`, and the command exits 1. Nothing runs, and no `metrics.json` is written, when `lock.json` is missing or malformed or the locked files no longer match their hashes.
 
-Every run also writes the runner-only `eval` event (`ts`, `eval_id`, `status`, `candidate`, `sha`, plus `mean` and `std` or `reason`, and `worker` with `--workers 2`) to `evals/<eval_id>/event.json` beside `metrics.json`, and appends the same event to `log.jsonl`. The agent refers to an eval by putting its `eval_id` in the `experiment` event. The copy runs from the project directory with `ML_RALPH_EVAL_DIR` set to the project's `.ml-ralph/eval/`, so files next to `evaluate.py` are found through that variable, not `__file__`.
+`candidate_hash` binds the eval to the bytes it scored. The promotion gate rejects a candidate whose committed copy hashes differently (`candidate_hash_mismatch`) or whose eval has no hash (`candidate_hash_missing`), and `scoreHoldout` refuses to score it for the same two reasons, running nothing.
+
+Every run also writes the runner-only `eval` event (`ts`, `eval_id`, `status`, `candidate`, `sha`, `candidate_hash`, plus `mean` and `std` or `reason`, and `worker` with `--workers 2`) to `evals/<eval_id>/event.json` beside `metrics.json`, and appends the same event to `log.jsonl`. The agent refers to an eval by putting its `eval_id` in the `experiment` event. The copy runs from the project directory with `ML_RALPH_EVAL_DIR` set to the project's `.ml-ralph/eval/`, so files next to `evaluate.py` are found through that variable, not `__file__`.
 
 The TUI shows the eval's `mean` from `metrics.json` (only for an `eval_id` whose file has `status: "ok"`) as the verified result. The numbers in the `experiment` event are shown as reported by the agent, never as verified, and are flagged when the one under `primary_metric` disagrees with the mean. An experiment with no real `eval_id` is counted as unverified and never counts as best. `readEvalMetrics`, `readEvalRecord` and `readVerifiedEvals` read nothing outside the records store's `evals/` (ids must be plain names, and a symlink out of the directory is ignored); a `.ml-ralph/evals/` in the project is never read. Gates that need a score must read `metrics.json` and `event.json` from the store, not the `eval` line in `log.jsonl`. An agent can also cite a real `eval_id` for a different candidate; the eval records which candidate it scored.
 
@@ -634,7 +638,7 @@ A hypothesis is rejected unless `id`, `claim`, `expected_delta`, `rubrics` (at l
 | `parallel_start` | `team`, `hypotheses` (non-empty string[]), `reason` |
 | `parallel_result` | `hypothesis_id`, `agent`, `metrics`, `branch` |
 | `parallel_synthesis` | `winner`, `reason`, `merged_branch` |
-| `eval` (runner-only) | `eval_id`, `status` (`ok`, `failed`), `candidate`; optional `mean`, `std`, `reason`, `trial`, `params` (the last two only from `ml-ralph tune`) |
+| `eval` (runner-only) | `eval_id`, `status` (`ok`, `failed`), `candidate`; optional `sha`, `candidate_hash` (sha256 of the candidate when it was scored; absent on evals from before hashing), `mean`, `std`, `reason`, `trial`, `params` (the last two only from `ml-ralph tune`) |
 | `tune_result` (runner-only) | `sampler` (`tpe`, `cmaes`), `trials_requested`, `trials_run`, `trials_ok`, `trials_failed`; optional `best_eval_id`, `best_params`, `best_mean`, `stopped` (`max_experiments_per_iteration`, `max_usd`, `max_wall_clock_minutes`) |
 | `candidate_rejected` (runner-only) | `reason` (`eval_not_locked`: a `<candidate_complete>` arrived before the eval contract was locked); optional `eval_id` |
 | `overfitting` (runner-only) | `eval_id`, `threshold` |

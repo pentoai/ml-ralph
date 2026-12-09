@@ -225,6 +225,7 @@ export const LOG_EVENT_SCHEMAS: Record<string, LogEventSchema> = {
       status: oneOf("ok", "failed"),
       candidate: str,
       sha: optional(str),
+      candidate_hash: optional(str),
       mean: optional(num),
       std: optional(num),
       reason: optional(str),

@@ -7,6 +7,7 @@ import { appendFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateLogEvent } from "../../domain/validation/index.ts";
+import { hashCandidate } from "./candidate-hash.ts";
 import {
   type EvalLock,
   lockEvalContract,
@@ -94,6 +95,14 @@ async function appendLog(event: Record<string, unknown>, ts?: string) {
   );
 }
 
+/** The candidate every eval here scores, written once, and its hash */
+async function candidateHash(): Promise<string> {
+  const path = join(dir, "submissions/h001.csv");
+  if (!(await Bun.file(path).exists()))
+    await Bun.write(path, "id,pred\n1,0.9\n");
+  return (await hashCandidate(path)) as string;
+}
+
 /** What `ml-ralph eval` leaves behind: metrics.json plus the runner's eval event */
 async function writeEval(
   overrides: Partial<{
@@ -118,6 +127,7 @@ async function writeEval(
     candidate: "submissions/h001.csv",
     split: "cv_5fold",
     created_at: new Date().toISOString(),
+    candidate_hash: await candidateHash(),
   };
   const mean = overrides.mean ?? 0.85;
   const std = overrides.std ?? 0.01;
@@ -276,6 +286,12 @@ describe("judgeCandidate with workers", () => {
     await hypothesis(2, "worker two rubric");
     const id = `eval-w2-${++evalCounter}`;
     await writeEval({ id, mean: 0.85, worker: 2 });
+    // The candidate is hashed where the worker's code is
+    const worktree = join(dir, "worktrees/worker-2");
+    await Bun.write(
+      join(worktree, "submissions/h001.csv"),
+      Bun.file(join(dir, "submissions/h001.csv")),
+    );
     const seen: string[] = [];
     const decision = await judgeCandidate(
       {
@@ -284,7 +300,7 @@ describe("judgeCandidate with workers", () => {
         iterationStartedAt: LONG_AGO,
         lockedFiles: lockFiles,
         worker: 2,
-        gitPath: "/worktrees/worker-2",
+        gitPath: worktree,
       },
       {
         ...deps(),
@@ -295,7 +311,7 @@ describe("judgeCandidate with workers", () => {
       },
     );
     expect(decision.verdict).toBe("promoted");
-    expect(seen).toEqual(["/worktrees/worker-2"]);
+    expect(seen).toEqual([worktree]);
     expect(verifierCalls[0]?.hypothesis.rubrics).toEqual(["worker two rubric"]);
   });
 });
@@ -883,6 +899,28 @@ describe("RalphRunner promotion", () => {
       "rejected - Verifier verdict: reject - test labels used in training",
     );
     expect(feedback).not.toContain("protocol_change");
+    expect(await storedIncumbent().exists()).toBe(false);
+  });
+
+  test("a candidate edited after its eval reaches the agent as one line: candidate_hash_mismatch", async () => {
+    await logHypothesis();
+    let evalId = "";
+    const { runner } = run(2, async (i) => {
+      if (i === 1) {
+        evalId = await writeEval({ mean: 0.9 });
+        await Bun.write(join(dir, "submissions/h001.csv"), "id,pred\n1,0.1\n");
+        return `<candidate_complete eval_id="${evalId}">`;
+      }
+      return "";
+    });
+    await runner.start();
+    const line = `Runner decision on ${JSON.stringify(evalId)}: rejected - candidate_hash_mismatch`;
+    const prompt = runner.prompts[1] ?? "";
+    expect(prompt).toContain(line);
+    expect(
+      prompt.split("\n").filter((l) => l.startsWith("Runner decision")),
+    ).toEqual([line]);
+    expect(verifierCalls).toHaveLength(0);
     expect(await storedIncumbent().exists()).toBe(false);
   });
 

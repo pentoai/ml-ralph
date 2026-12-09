@@ -34,6 +34,8 @@ interface EvalMetricsBase {
   created_at: string;
   /** HEAD commit the candidate was scored at; null outside a git repository */
   sha: string | null;
+  /** sha256 of the candidate's bytes when it was scored (candidate-hash.ts); absent on older evals or a missing path */
+  candidate_hash?: string;
 }
 
 export interface EvalMetricsOk extends EvalMetricsBase {
