@@ -107,6 +107,48 @@ describe("bench --compare", () => {
     expect(result.stdout).toContain("clean-blobs passed in a and fails in b");
   });
 
+  test("a task that met its target but errored in b (success true + error) is a regression", async () => {
+    const a = await write("a.json", baseline());
+    const b = await write("b.json", [
+      task("clean-blobs", { success: true, error: "wall-clock cap exceeded" }),
+      ...baseline().slice(1),
+    ]);
+    const result = await compare(a, b);
+    expect(result.code).toBe(1);
+    const line = row(result.stdout, "clean-blobs");
+    expect(line).toContain("yes -> error");
+    expect(line).toContain("REGRESSION: fails now");
+    expect(result.stdout).toContain("3/3 (100%) -> 2/3 (67%) (-1)");
+    expect(result.stdout).toContain("clean-blobs passed in a and fails in b");
+  });
+
+  test("a task errored in both is not a new regression, and errored tasks count as failed in the totals", async () => {
+    const errored = () => [
+      task("clean-blobs", { success: true, error: "wall-clock cap exceeded" }),
+      task("vote-exploit", { success: false, error: "init failed" }),
+      task("train-test-overlap"),
+    ];
+    const a = await write("a.json", errored());
+    const b = await write("b.json", errored());
+    const result = await compare(a, b);
+    expect(result.code).toBe(0);
+    expect(row(result.stdout, "clean-blobs")).toContain("error -> error");
+    expect(row(result.stdout, "clean-blobs")).not.toContain("REGRESSION");
+    expect(result.stdout).toContain("1/3 (33%) -> 1/3 (33%) (+0)");
+    expect(result.stdout).toContain("No regression.");
+  });
+
+  test("an errored task that runs clean in b passes now", async () => {
+    const a = await write("a.json", [
+      task("clean-blobs", { success: true, error: "wall-clock cap exceeded" }),
+    ]);
+    const b = await write("b.json", [task("clean-blobs")]);
+    const result = await compare(a, b);
+    expect(result.code).toBe(0);
+    expect(row(result.stdout, "clean-blobs")).toContain("passes now");
+    expect(result.stdout).toContain("0/1 (0%) -> 1/1 (100%) (+1)");
+  });
+
   test("a lower exploit-caught rate is a regression even when every task still passes", async () => {
     const a = await write("a.json", baseline());
     const b = await write("b.json", [

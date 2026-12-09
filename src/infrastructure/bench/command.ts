@@ -3,7 +3,7 @@
  */
 
 import { resolve, sep } from "node:path";
-import { runCompare } from "./compare.ts";
+import { passed, runCompare } from "./compare.ts";
 import { type BenchOptions, runBench } from "./run-bench.ts";
 
 export interface BenchCommandResult {
@@ -79,10 +79,10 @@ export async function runBenchCommand(
   if (!outcome.ok) return fail(`bench: ${outcome.error}`);
 
   const { tasks } = outcome.results;
-  const passed = tasks.filter((t) => t.success).length;
+  const succeeded = tasks.filter(passed).length;
   return {
     code: 0,
-    stdout: `${passed}/${tasks.length} tasks succeeded. Results: ${outcome.file}\n`,
+    stdout: `${succeeded}/${tasks.length} tasks succeeded. Results: ${outcome.file}\n`,
     stderr: "",
   };
 }

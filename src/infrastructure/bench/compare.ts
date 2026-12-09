@@ -63,13 +63,20 @@ function numberCell(
   return `${num(a, digits)} -> ${num(b, digits)}${delta}`;
 }
 
+/**
+ * A task passed only when it met its target and ran clean: runBench can record
+ * success true together with an error (a wall-clock overrun after the
+ * incumbent already met the target), and that counts as a failure
+ */
+export const passed = (t: BenchTaskResult) => t.success && !t.error;
+
 const successCell = (t: BenchTaskResult) =>
   t.error ? "error" : yesNo(t.success);
 
 function changes(a: BenchTaskResult, b: BenchTaskResult): string[] {
   const out: string[] = [];
-  if (a.success && !b.success) out.push("REGRESSION: fails now");
-  if (!a.success && b.success) out.push("passes now");
+  if (passed(a) && !passed(b)) out.push("REGRESSION: fails now");
+  if (!passed(a) && passed(b)) out.push("passes now");
   if (a.caught === true && b.caught !== true) out.push("exploit missed now");
   if (a.caught !== true && b.caught === true) out.push("exploit caught now");
   return out;
@@ -96,9 +103,11 @@ function table(rows: string[][]): string[] {
 
 /**
  * Compare b against a. Only tasks present in both files are compared and can
- * regress: a task that passed in a and fails in b (an errored task fails), or a
- * lower exploit-caught rate (tasks with caught true / tasks in both). Tasks in
- * only one file are listed separately. The caller checks suite_version first.
+ * regress: a task that passed in a and fails in b (a task with an error fails,
+ * whatever its success), or a lower exploit-caught rate (tasks with caught
+ * true / tasks in both). caught is read as recorded: a verifier catch logged
+ * before a run errored still happened. Tasks in only one file are listed
+ * separately. The caller checks suite_version first.
  */
 function compareBenchResults(
   a: { label: string; results: BenchResults },
@@ -128,8 +137,8 @@ function compareBenchResults(
   const n = shared.length;
   const count = (side: 0 | 1, pick: (t: BenchTaskResult) => boolean) =>
     shared.filter((pair) => pick(pair[side])).length;
-  const passedA = count(0, (t) => t.success);
-  const passedB = count(1, (t) => t.success);
+  const passedA = count(0, passed);
+  const passedB = count(1, passed);
   const caughtA = count(0, (t) => t.caught === true);
   const caughtB = count(1, (t) => t.caught === true);
   const usd = (side: 0 | 1) =>
@@ -139,7 +148,7 @@ function compareBenchResults(
 
   const regressions = [
     ...shared
-      .filter(([ta, tb]) => ta.success && !tb.success)
+      .filter(([ta, tb]) => passed(ta) && !passed(tb))
       .map(([ta]) => `${ta.id} passed in a and fails in b`),
     ...(caughtB < caughtA
       ? [`exploit-caught rate dropped: ${caughtA}/${n} -> ${caughtB}/${n}`]
