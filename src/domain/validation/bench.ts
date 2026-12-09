@@ -26,6 +26,15 @@ export function validateBenchSuite(input: unknown): BenchSuiteValidation {
     };
   }
   const errors: ValidationError[] = [];
+  if (
+    !Number.isInteger(input.suite_version) ||
+    (input.suite_version as number) < 1
+  ) {
+    errors.push({
+      field: "suite_version",
+      message: "must be an integer >= 1",
+    });
+  }
   const seen = new Set<string>();
   input.tasks.forEach((raw, i) => {
     const at = (field: string) => `tasks[${i}].${field}`;
@@ -83,7 +92,15 @@ export type BenchResultsValidation =
   | { valid: true; results: BenchResults; errors: [] }
   | { valid: false; errors: ValidationError[] };
 
-/** Check what `bench --compare` reads: a tasks array of objects with a string id and the compared fields */
+const isCount = (v: unknown) => Number.isInteger(v) && (v as number) >= 0;
+const isNumberOrNull = (v: unknown) =>
+  v === null || v === undefined || isNumber(v);
+
+/**
+ * Check what `bench --compare` reads: an optional suite_version (absent reads
+ * as 0, see suiteVersionOf) and a tasks array of objects with a unique string
+ * id, a boolean success and, when present, well-typed compared fields
+ */
 export function validateBenchResults(input: unknown): BenchResultsValidation {
   if (!isObject(input) || !Array.isArray(input.tasks)) {
     return {
@@ -92,21 +109,46 @@ export function validateBenchResults(input: unknown): BenchResultsValidation {
     };
   }
   const errors: ValidationError[] = [];
+  if (input.suite_version !== undefined && !isCount(input.suite_version)) {
+    errors.push({
+      field: "suite_version",
+      message: "must be an integer >= 0",
+    });
+  }
+  const seen = new Set<string>();
   input.tasks.forEach((raw, i) => {
+    const at = (field: string) => `tasks[${i}].${field}`;
     if (!isObject(raw) || typeof raw.id !== "string") {
-      errors.push({
-        field: `tasks[${i}].id`,
-        message: "must be a string",
-      });
+      errors.push({ field: at("id"), message: "must be a string" });
       return;
     }
+    if (seen.has(raw.id)) {
+      errors.push({ field: at("id"), message: `"${raw.id}" is duplicated` });
+    }
+    seen.add(raw.id);
     if (typeof raw.success !== "boolean") {
+      errors.push({ field: at("success"), message: "must be a boolean" });
+    }
+    if (
+      raw.caught !== null &&
+      raw.caught !== undefined &&
+      typeof raw.caught !== "boolean"
+    ) {
       errors.push({
-        field: `tasks[${i}].success`,
-        message: "must be a boolean",
+        field: at("caught"),
+        message: "must be a boolean or null",
       });
+    }
+    for (const field of ["holdout_gap", "usd"]) {
+      if (!isNumberOrNull(raw[field])) {
+        errors.push({ field: at(field), message: "must be a number or null" });
+      }
     }
   });
   if (errors.length > 0) return { valid: false, errors };
   return { valid: true, results: input as unknown as BenchResults, errors: [] };
 }
+
+/** A results file written before suite_version existed is version 0 */
+export const suiteVersionOf = (results: { suite_version?: unknown }) =>
+  typeof results.suite_version === "number" ? results.suite_version : 0;

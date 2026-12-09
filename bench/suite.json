@@ -1,4 +1,5 @@
 {
+  "suite_version": 1,
   "tasks": [
     {
       "id": "clean-blobs",

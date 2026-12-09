@@ -524,7 +524,11 @@ This file is user-level, outside every project. A missing file, a missing `proje
 `ml-ralph bench` runs the tasks of `bench/suite.json` and writes one results file per run. See [FILE_LAYOUT.md](./FILE_LAYOUT.md#bench-bench).
 
 ```typescript
-// bench/suite.json: { "tasks": BenchTask[] }
+// bench/suite.json
+interface BenchSuite {
+  suite_version: number; // Integer >= 1; bump it when a task, target or planted exploit changes
+  tasks: BenchTask[];
+}
 interface BenchTask {
   id: string; // Letters, digits, - and _; unique
   description?: string;
@@ -543,6 +547,7 @@ interface BenchResults {
   finished_at: string;
   ml_ralph_version: string;
   suite: string; // Absolute path of the suite file that ran
+  suite_version: number; // The suite's suite_version; a file without it reads as 0. `bench --compare` refuses (exit 2) two files whose versions differ
   tasks: BenchTaskResult[]; // In suite order
 }
 
