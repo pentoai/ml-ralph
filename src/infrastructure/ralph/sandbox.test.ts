@@ -480,6 +480,63 @@ describe("request forwarding", () => {
     }
   });
 
+  test("a holdout seed that prints the holdout to stderr and fails reports only nonzero_exit", async () => {
+    const sealed = await mkdtemp(join(tmpdir(), "ml-ralph-sbx-sealed-"));
+    const configHome = await mkdtemp(join(tmpdir(), "ml-ralph-sbx-cfg-"));
+    const secret = "HOLDOUT-ROW-91c2,label=0,CONFIDENTIAL";
+    try {
+      await Bun.write(join(sealed, "holdout.csv"), `${secret}\n`);
+      await Bun.write(
+        join(configHome, "ml-ralph/config.json"),
+        JSON.stringify({ projects: { [dir]: { holdout_path: sealed } } }),
+      );
+      await Bun.write(
+        join(dir, ".ml-ralph/eval/evaluate.py"),
+        [
+          "import json, os, sys",
+          'h = os.environ.get("ML_RALPH_HOLDOUT_PATH")',
+          "if h:",
+          '    sys.stderr.write(open(os.path.join(h, "holdout.csv")).read())',
+          "    sys.exit(3)",
+          'print(json.dumps({"score": 0.75}))',
+          "",
+        ].join("\n"),
+      );
+      expect((await lockEvalContract(dir)).ok).toBe(true);
+      const evaluated = await forward({ argv: ["eval", "cand.txt"], cwd: dir });
+      const evalId = /^eval_id: (\S+)/m.exec(evaluated.stdout)?.[1] as string;
+
+      const result = await scoreHoldout(evalId, {
+        projectPath: dir,
+        env: { XDG_CONFIG_HOME: configHome },
+        wrap,
+      });
+
+      expect(result).toEqual({
+        ok: false,
+        error: `The holdout run for eval ${evalId} failed: nonzero_exit`,
+      });
+      const holdoutRuns = (await calls(stub)).filter((c) =>
+        c.includes("sandbox=holdout"),
+      );
+      expect(holdoutRuns).toHaveLength(1); // the first seed failed; it stops there
+      const log = await Bun.file(join(dir, ".ml-ralph/log.jsonl")).text();
+      const metrics = await Bun.file(
+        join(await evalsDir(dir), evalId, "metrics.json"),
+      ).text();
+      for (const text of [JSON.stringify(result), log, metrics]) {
+        expect(text).not.toContain("HOLDOUT-ROW");
+        expect(text).not.toContain("CONFIDENTIAL");
+      }
+    } finally {
+      await Promise.all(
+        [sealed, configHome].map((d) =>
+          rm(d, { recursive: true, force: true }),
+        ),
+      );
+    }
+  });
+
   test("holdout scoring finds the config entry by the configured path while mounting the real one", async () => {
     const sealed = await mkdtemp(join(tmpdir(), "ml-ralph-sbx-sealed-"));
     const configHome = await mkdtemp(join(tmpdir(), "ml-ralph-sbx-cfg-"));
