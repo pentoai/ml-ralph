@@ -2,7 +2,11 @@
  * Validation functions - re-export from single entry point
  */
 
-export { validateBenchResults, validateBenchSuite } from "./bench.ts";
+export {
+  suiteVersionOf,
+  validateBenchResults,
+  validateBenchSuite,
+} from "./bench.ts";
 export type {
   EvalContract,
   EvalDirection,

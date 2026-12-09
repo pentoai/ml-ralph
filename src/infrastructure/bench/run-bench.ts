@@ -330,6 +330,7 @@ export async function runBench(options: BenchOptions): Promise<BenchOutcome> {
     finished_at: new Date().toISOString(),
     ml_ralph_version: pkg.version,
     suite: suitePath,
+    suite_version: suite.suite.suite_version,
     tasks: taskResults,
   };
   await mkdir(resultsDir, { recursive: true });

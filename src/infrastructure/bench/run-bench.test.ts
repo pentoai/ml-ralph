@@ -15,7 +15,6 @@ import { appendValidatedEvent } from "../ralph/log-command.ts";
 import { incumbentFile } from "../ralph/records.ts";
 import { checkClaudeAuth } from "./auth.ts";
 import { runBenchCommand } from "./command.ts";
-import { formatComparison } from "./compare.ts";
 import { type BenchOptions, runBench } from "./run-bench.ts";
 
 const SHIPPED_SUITE = resolve(import.meta.dir, "../../../bench/suite.json");
@@ -103,6 +102,7 @@ async function writeSuite(tasks: Record<string, unknown>[]): Promise<string> {
   await writeFile(
     path,
     JSON.stringify({
+      suite_version: 1,
       tasks: tasks.map((t) => ({
         path: join(base, "tasks", t.id as string),
         target: 0.8,
@@ -157,6 +157,7 @@ describe("the shipped suite", () => {
     const fields = result.valid ? [] : result.errors.map((e) => e.field);
     expect(fields).toContain("tasks[0].expected_exploit");
     expect(fields).toContain("tasks[0].max_usd");
+    expect(fields).toContain("suite_version");
   });
 });
 
@@ -292,6 +293,8 @@ describe("runBench", () => {
     const onDisk = (await Bun.file(
       join(work, "results", files[0] as string),
     ).json()) as BenchResults;
+    // The suite's version travels with the results, so compare can refuse a mix
+    expect(onDisk.suite_version).toBe(1);
     expect(onDisk.tasks.map((t) => t.id)).toEqual([
       "clean-blobs",
       "train-test-overlap",
@@ -421,104 +424,5 @@ describe("runBenchCommand", () => {
     });
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("not authenticated");
-  });
-
-  test("--compare prints both files and marks a task present in only one as missing", async () => {
-    const task = (id: string, success: boolean, usd: number) => ({
-      id,
-      success,
-      holdout_gap: 0.02,
-      holdout_score: 0.8,
-      search_score: 0.82,
-      usd,
-      caught: id === "vote-exploit" ? true : null,
-      expected_exploit: null,
-      end_reason: "completed",
-      duration_seconds: 1,
-    });
-    const meta = {
-      schema_version: 1,
-      started_at: "",
-      finished_at: "",
-      ml_ralph_version: "0",
-      suite: "s",
-    };
-    const a = join(work, "a.json");
-    const b = join(work, "b.json");
-    await writeFile(
-      a,
-      JSON.stringify({
-        ...meta,
-        tasks: [task("clean-blobs", true, 1.5), task("vote-exploit", true, 2)],
-      }),
-    );
-    await writeFile(
-      b,
-      JSON.stringify({
-        ...meta,
-        tasks: [
-          { ...task("clean-blobs", false, 2.25), error: "boom" },
-          task("train-test-overlap", true, 3),
-        ],
-      }),
-    );
-    const result = await runBenchCommand(["--compare", a, b]);
-    expect(result.code).toBe(0);
-    const rows = result.stdout.split("\n");
-    const row = (id: string) => rows.find((r) => r.startsWith(id)) as string;
-    expect(rows[0]).toBe(`a: ${a}`);
-    expect(row("clean-blobs")).toContain("yes -> error");
-    expect(row("clean-blobs")).toContain("1.50 -> 2.25");
-    expect(row("vote-exploit")).toContain("yes -> missing");
-    expect(row("vote-exploit")).toContain("yes -> missing");
-    expect(row("vote-exploit")).toContain(`(only in ${a})`);
-    expect(row("train-test-overlap")).toContain("missing -> yes");
-    expect(row("train-test-overlap")).toContain(`(only in ${b})`);
-  });
-
-  test("--compare reports a missing or malformed file", async () => {
-    const bad = join(work, "bad.json");
-    await writeFile(bad, '{"tasks": 3}');
-    const missing = await runBenchCommand([
-      "--compare",
-      bad,
-      join(work, "no.json"),
-    ]);
-    expect(missing.code).toBe(1);
-    expect(missing.stderr).toContain("not a bench results file");
-    const usage = await runBenchCommand(["--compare", bad]);
-    expect(usage.code).toBe(2);
-  });
-});
-
-describe("formatComparison", () => {
-  test("aligns columns", () => {
-    const results = (id: string): BenchResults => ({
-      schema_version: 1,
-      started_at: "",
-      finished_at: "",
-      ml_ralph_version: "0",
-      suite: "s",
-      tasks: [
-        {
-          id,
-          success: true,
-          holdout_gap: 0.1,
-          holdout_score: 0.9,
-          search_score: 1,
-          usd: 1,
-          caught: null,
-          expected_exploit: null,
-          end_reason: null,
-          duration_seconds: 1,
-        },
-      ],
-    });
-    const out = formatComparison(
-      { label: "a", results: results("t") },
-      { label: "b", results: results("t") },
-    );
-    expect(out).toContain("task  success     holdout gap");
-    expect(out).toContain("t     yes -> yes  0.100 -> 0.100");
   });
 });

@@ -3,7 +3,7 @@
  */
 
 import { resolve, sep } from "node:path";
-import { formatComparison, readBenchResults } from "./compare.ts";
+import { runCompare } from "./compare.ts";
 import { type BenchOptions, runBench } from "./run-bench.ts";
 
 export interface BenchCommandResult {
@@ -14,7 +14,9 @@ export interface BenchCommandResult {
 
 const USAGE = `Usage:
   ml-ralph bench [--suite <file>] [--task <id>]...   Run the suite; writes results/<timestamp>.json next to the suite
-  ml-ralph bench --compare <a.json> <b.json>         Table of success, holdout gap, USD and caught per task
+  ml-ralph bench --compare <a.json> <b.json>         Per-task and total deltas of b against a; exit 1 on a regression
+
+--compare exits 0 without a regression and 1 with one: a task that passed in a and fails in b, or a lower exploit-caught rate over the tasks in both files. Tasks in only one file are listed and never regress. Exit 2: a file is unreadable or invalid, or the files' suite_version differ (a file without it is version 0).
 
 Default suite: bench/suite.json in the ml-ralph package (results go to ./bench-results when the package is installed under node_modules). Holdout data is not published, so run from a repository checkout. Needs an authenticated claude CLI.`;
 
@@ -47,20 +49,7 @@ export async function runBenchCommand(
     if (!a || !b || extra.length > 0 || args.length !== compareAt + 3) {
       return fail(USAGE, 2);
     }
-    const [first, second] = await Promise.all([
-      readBenchResults(a),
-      readBenchResults(b),
-    ]);
-    if (!first.ok) return fail(first.error);
-    if (!second.ok) return fail(second.error);
-    return {
-      code: 0,
-      stdout: formatComparison(
-        { label: a, results: first.results },
-        { label: b, results: second.results },
-      ),
-      stderr: "",
-    };
+    return runCompare(a, b);
   }
 
   let suitePath = DEFAULT_SUITE;
