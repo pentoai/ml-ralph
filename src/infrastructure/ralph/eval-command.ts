@@ -94,9 +94,19 @@ const fail = (stderr: string, code = 1): EvalCommandResult => ({
   stderr: `${stderr}\n`,
 });
 
+/**
+ * Why a seed failed, as a fixed code: all a failed holdout seed reports, so
+ * nothing the candidate printed reaches the agent, the log or a record
+ */
+type SeedFailureCode =
+  | "timeout"
+  | "nonzero_exit"
+  | "no_score_line"
+  | "invalid_score";
+
 type SeedRun =
   | { ok: true; score: number; seconds: number; pod?: PodUsage }
-  | { ok: false; reason: string };
+  | { ok: false; code: SeedFailureCode; reason: string };
 
 /** Signal the child's whole process group (it must be spawned `detached`) so what it started dies too */
 export function killTree(
@@ -110,19 +120,25 @@ export function killTree(
   }
 }
 
-/** Parse the last non-empty stdout line as a JSON object with a numeric score */
-function parseScore(stdout: string): number | null {
+/** Parse the last non-empty stdout line as a JSON object whose `score` is a single finite number */
+function parseScore(
+  stdout: string,
+):
+  | { ok: true; score: number }
+  | { ok: false; code: "no_score_line" | "invalid_score" } {
   const lastLine = stdout
     .split("\n")
     .map((l) => l.trim())
     .filter(Boolean)
     .pop();
-  if (!lastLine) return null;
+  if (!lastLine) return { ok: false, code: "no_score_line" };
   try {
     const score = (JSON.parse(lastLine) as { score?: unknown } | null)?.score;
-    return typeof score === "number" && Number.isFinite(score) ? score : null;
+    return typeof score === "number" && Number.isFinite(score)
+      ? { ok: true, score }
+      : { ok: false, code: "invalid_score" };
   } catch {
-    return null;
+    return { ok: false, code: "invalid_score" };
   }
 }
 
@@ -183,7 +199,11 @@ export async function runSeed(
     });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    return { ok: false, reason: `seed ${seed}: could not start (${reason})` };
+    return {
+      ok: false,
+      code: "nonzero_exit",
+      reason: `seed ${seed}: could not start (${reason})`,
+    };
   }
 
   const stdout = new Response(proc.stdout as ReadableStream)
@@ -223,6 +243,7 @@ export async function runSeed(
     await proc.exited;
     return {
       ok: false,
+      code: "timeout",
       reason: `seed ${seed}: timed out after ${timeoutSeconds}s and was killed`,
     };
   }
@@ -238,17 +259,23 @@ export async function runSeed(
         : `exited with code ${outcome}`;
     return {
       ok: false,
+      code: "nonzero_exit",
       reason: `seed ${seed}: evaluate.py ${how}${tail ? `: ${tail}` : ""}`,
     };
   }
 
-  const score = parseScore(await stdout);
-  if (score === null) {
+  const parsed = parseScore(await stdout);
+  if (!parsed.ok) {
     return {
       ok: false,
-      reason: `seed ${seed}: last stdout line is not a JSON object with a numeric "score"`,
+      code: parsed.code,
+      reason:
+        parsed.code === "no_score_line"
+          ? `seed ${seed}: printed nothing on stdout; the last line must be a JSON object with a numeric "score"`
+          : `seed ${seed}: last stdout line is not a JSON object with a finite numeric "score"`,
     };
   }
+  const { score } = parsed;
   const [pod] = (await stderr).usage;
   return {
     ok: true,
@@ -367,7 +394,7 @@ export interface EvaluatorRunOptions {
   timeoutSeconds: number;
   /** Added to the evaluator's environment, and to nothing else */
   extraEnv?: Record<string, string>;
-  /** Strings that must not appear in a failure reason (replaced with `<holdout>`) */
+  /** Strings that must not appear in a failure reason (replaced with `<holdout>`); a holdout run's reason is only a code anyway */
   redact?: string[];
   /** Run each seed in a container */
   wrap?: CommandWrapper;
@@ -384,7 +411,9 @@ export interface EvaluatorRunOptions {
 /**
  * Run the verified evaluate.py bytes from a private copy, once per seed, and
  * stop at the first seed that fails. The environment never carries the holdout
- * path unless the caller passes it in extraEnv.
+ * path unless the caller passes it in extraEnv. When it does (a holdout run),
+ * a failed seed's reason is only its SeedFailureCode: the evaluator's stderr,
+ * where the candidate could print the holdout's contents, is discarded.
  */
 export async function runEvaluatorSeeds(
   options: EvaluatorRunOptions,
@@ -454,8 +483,12 @@ export async function runEvaluatorSeeds(
         remote,
       );
       wrapped?.remove();
-      if (!run.ok)
-        return { ok: false, reason: redactSecrets(run.reason, redact) };
+      if (!run.ok) {
+        return {
+          ok: false,
+          reason: holdoutPath ? run.code : redactSecrets(run.reason, redact),
+        };
+      }
       progress(
         `seed ${seed}: score ${run.score} in ${(run.seconds / 60).toFixed(1)} min`,
       );
