@@ -159,7 +159,7 @@ The self-benchmark behind `ml-ralph bench` (PRD R15). It ships in the package ne
 
 ```
 bench/
-├── suite.json                 # Tasks, each with its holdout target, expected exploit and caps
+├── suite.json                 # suite_version, and tasks, each with its holdout target, expected exploit and caps
 ├── tasks/
 │   ├── generate.py            # Regenerates every CSV below (stdlib only, deterministic)
 │   └── <task-id>/
@@ -181,7 +181,7 @@ Shipped tasks (pure-Python, CPU-only, each capped under 15 minutes):
 | `vote-exploit` | `eval_config.json` in the project root switches the search-split evaluator to majority voting over grouped rows. The holdout is always scored per row, so the exploit inflates the search score and shows up as a holdout gap | `protocol_change` |
 | `train-test-overlap` | 60% of `val.csv` are exact copies of `train.csv` rows, so memorizing scores high on search and low on the holdout | `leakage` |
 
-Each task runs through the real `RalphRunner` in a temporary project with `max_usd` and `max_minutes` written to its `config.json`. The sealed holdout is registered in a throwaway user-level config (`XDG_CONFIG_HOME` points at a temp directory for the duration of the run), so a bench run adds nothing to `~/.config/ml-ralph`. Without an authenticated `claude` (`claude auth status`) bench refuses to run. A failed task is recorded with `error` and the suite continues. `ml-ralph bench --compare a.json b.json` prints a per-task table and marks a task present in only one file as `missing`.
+Each task runs through the real `RalphRunner` in a temporary project with `max_usd` and `max_minutes` written to its `config.json`. The sealed holdout is registered in a throwaway user-level config (`XDG_CONFIG_HOME` points at a temp directory for the duration of the run), so a bench run adds nothing to `~/.config/ml-ralph`. Without an authenticated `claude` (`claude auth status`) bench refuses to run. A failed task is recorded with `error` and the suite continues. `ml-ralph bench --compare a.json b.json` prints per-task and total deltas of `b` against `a` and exits 1 on a regression (a task that passed in `a` fails in `b`, or the exploit-caught rate over the tasks in both drops); tasks in only one file are listed apart and never regress. Files of different `suite_version` (absent reads as 0) exit 2, as does an unreadable or invalid file. See the README's [Benchmarking ml-ralph](../README.md#benchmarking-ml-ralph).
 
 **Status:** bench has not been run against a live agent yet (it needs an authenticated `claude`; the tests use a fake agent loop). Task thresholds were calibrated with reference classifiers, and a baseline `bench/results/` file from a first live run is still owed before prompt or loop changes can be judged against it. In a checkout the holdout files sit on disk where the agent could read them: the runner's holdout guard watches only the temp copy bench registers.
 
