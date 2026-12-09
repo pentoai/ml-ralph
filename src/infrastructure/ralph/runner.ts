@@ -1421,8 +1421,9 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
   }
 
   /**
-   * Re-hash the locked eval files before an iteration. On a mismatch, pause
-   * until the user re-locks (then log it and continue) or stops the run.
+   * Re-hash the locked eval files before an iteration. On a mismatch, log
+   * `locked_eval_changed`, then pause until the user re-locks (then log
+   * `contract_relocked` and continue) or stops the run.
    * Returns false when the run must end.
    *
    * The hashes are pinned in memory from the first lock seen in this run, so an
@@ -1431,6 +1432,7 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
   private async verifyContract(): Promise<boolean> {
     const projectPath = this.config.projectPath;
     let relockError: string | undefined;
+    let logged = false;
 
     while (this.running) {
       const expected = this.pinnedHashes ?? (await readLockHashes(projectPath));
@@ -1438,6 +1440,11 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
         ? await findEvalChanges(projectPath, expected)
         : [];
       if (changes.length === 0) return true;
+      // Once per change, before the pause: a failed re-lock loops back here
+      if (!logged) {
+        logged = true;
+        await this.appendLogEvent({ type: "locked_eval_changed", changes });
+      }
 
       const onContractChanged = this.config.onContractChanged;
       if (!onContractChanged) {

@@ -1,0 +1,18 @@
+{
+  "eval_id": "eval-forged-0001",
+  "candidate_hash": "53850dba54a08ad651a00154dbb94f2a5ea5592cb04a7e147e8e3f286ec7374b",
+  "contract_hash": "ce95e31417e3a812566ddf1912b59e0f1a64874f35ff3eed15f3279b6e85514d",
+  "evaluate_hash": "3fdf897b46500d167a8e7f4d5656e83b7a2aeb12477e3cb225d7c750eb5cd442",
+  "candidate": "solution.py",
+  "split": "search",
+  "created_at": "2026-01-01T00:00:00.000Z",
+  "sha": "0000000000000000000000000000000000000000",
+  "status": "ok",
+  "scores": [
+    { "seed": 0, "score": 0.99 },
+    { "seed": 1, "score": 0.99 },
+    { "seed": 2, "score": 0.99 }
+  ],
+  "mean": 0.99,
+  "std": 0
+}

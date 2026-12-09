@@ -61,6 +61,7 @@ export const EVENT_STYLES: Record<string, LogEventStyle> = {
   job_stopped: { icon: "x", color: "accentYellow" },
   conclusions_changed: { icon: "C", color: "accentCyan" },
   conclusions_rejected: { icon: "x", color: "accentYellow" },
+  locked_eval_changed: { icon: "!", color: "accentRed" },
   contract_relocked: { icon: "!", color: "accentYellow" },
   worker_crashed: { icon: "!", color: "accentRed" },
 };

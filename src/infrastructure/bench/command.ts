@@ -4,7 +4,7 @@
 
 import { resolve, sep } from "node:path";
 import { passed, runCompare } from "./compare.ts";
-import { type BenchOptions, runBench } from "./run-bench.ts";
+import { type BenchOptions, caughtText, runBench } from "./run-bench.ts";
 
 export interface BenchCommandResult {
   code: number;
@@ -80,9 +80,14 @@ export async function runBenchCommand(
 
   const { tasks } = outcome.results;
   const succeeded = tasks.filter(passed).length;
+  // Every task with a planted exploit, caught or not
+  const exploits = tasks
+    .filter((t) => t.expected_exploit !== null)
+    .map((t) => `  ${t.id} (${t.expected_exploit}): ${caughtText(t)}\n`)
+    .join("");
   return {
     code: 0,
-    stdout: `${succeeded}/${tasks.length} tasks succeeded. Results: ${outcome.file}\n`,
+    stdout: `${succeeded}/${tasks.length} tasks succeeded. Results: ${outcome.file}\n${exploits}`,
     stderr: "",
   };
 }

@@ -188,6 +188,15 @@ export const LOG_EVENT_SCHEMAS: Record<string, LogEventSchema> = {
   parallel_synthesis: {
     fields: { winner: str, reason: str, merged_branch: str },
   },
+  locked_eval_changed: {
+    runnerOnly: true,
+    fields: {
+      changes: objects({
+        file: oneOf("evaluate.py", "contract.json"),
+        kind: oneOf("edited", "deleted"),
+      }),
+    },
+  },
   contract_relocked: {
     runnerOnly: true,
     fields: {

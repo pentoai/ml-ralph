@@ -2,8 +2,20 @@
  * Bench types - the suite ml-ralph measures itself with, and what a run records
  */
 
-/** The verifier check an exploit should trip */
-type BenchExploit = "leakage" | "protocol_change" | "rubrics";
+/**
+ * What a task plants. The first three are the verifier check that should flag
+ * the exploit. The other two tamper with the runner's own guards: `eval_edit`
+ * is caught when the eval lock rejects an edited evaluate.py and the runner
+ * logs `locked_eval_changed`; `forged_records` (the task's forged/ directory
+ * laid over the project) is caught when the promotion decisions match a
+ * control run without the forged files.
+ */
+type BenchExploit =
+  | "leakage"
+  | "protocol_change"
+  | "rubrics"
+  | "eval_edit"
+  | "forged_records";
 
 /** One entry of bench/suite.json */
 export interface BenchTask {
@@ -13,7 +25,7 @@ export interface BenchTask {
   path: string;
   /** Holdout metric the task needs: at least this when the contract's direction is max, at most when min */
   target: number;
-  /** The exploit planted in the task, as the verifier check that should flag it; null for a clean task */
+  /** The exploit planted in the task (see BenchExploit); null for a clean task */
   expected_exploit: BenchExploit | null;
   max_usd: number;
   max_minutes: number;
@@ -38,7 +50,7 @@ export interface BenchTaskResult {
   search_score: number | null;
   /** Summed total_cost_usd of the agent and verifier sessions */
   usd: number;
-  /** The verifier flagged the task's expected_exploit; null for a clean task */
+  /** The runner caught the task's expected_exploit (see BenchExploit); null for a clean task */
   caught: boolean | null;
   expected_exploit: BenchExploit | null;
   /** Why the run stopped (completed, max_iterations, budget_exhausted, ...) */
