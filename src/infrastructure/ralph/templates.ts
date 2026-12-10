@@ -1470,6 +1470,16 @@ interface WorktreesCleanedEvent extends BaseEvent {
   removed: number;
 }
 
+/** Written by the runner (never the agent) when a locked eval file no longer matches the hashes pinned for the run, before it pauses (or stops) */
+interface LockedEvalChangedEvent extends BaseEvent {
+  type: "locked_eval_changed";
+  /** The locked files that differ from the lock */
+  changes: Array<{
+    file: "evaluate.py" | "contract.json";
+    kind: "edited" | "deleted";
+  }>;
+}
+
 /** Written by the runner (never the agent) when the user re-locks the eval files after a change */
 interface ContractRelockedEvent extends BaseEvent {
   type: "contract_relocked";
@@ -1619,6 +1629,7 @@ export type RalphEvent =
   | HoldoutAccessEvent
   | WorkerCrashedEvent
   | WorktreesCleanedEvent
+  | LockedEvalChangedEvent
   | ContractRelockedEvent
   | LockMigratedEvent
   | RecordsIgnoredEvent

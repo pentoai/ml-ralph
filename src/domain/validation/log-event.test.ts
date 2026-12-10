@@ -162,6 +162,7 @@ describe("schema coverage", () => {
 
   test.each([
     "verifier_verdict",
+    "locked_eval_changed",
     "contract_relocked",
     "eval",
     "promotion",

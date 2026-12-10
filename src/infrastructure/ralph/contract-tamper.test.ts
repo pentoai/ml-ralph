@@ -254,6 +254,17 @@ describe("RalphRunner tamper check", () => {
     expect(h.pauses[0]?.relockError).toBeUndefined();
     expect(h.pauses[1]?.relockError).toContain("evaluate.py");
     expect(h.completions).toEqual(["contract_changed"]);
+
+    // The change is logged once, before the first pause, not again per failed re-lock
+    const changed = (await Bun.file(join(dir, ".ml-ralph/log.jsonl")).text())
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+      .filter((e) => e.type === "locked_eval_changed");
+    expect(changed).toHaveLength(1);
+    expect(changed[0].changes).toEqual([
+      { file: "evaluate.py", kind: "deleted" },
+    ]);
   });
 
   test("an edit that also rewrites lock.json still pauses", async () => {

@@ -5,7 +5,13 @@
 import type { BenchResults, BenchSuite } from "../types/index.ts";
 import type { ValidationError } from "./validation-error.ts";
 
-const EXPLOITS = ["leakage", "protocol_change", "rubrics"];
+const EXPLOITS = [
+  "leakage",
+  "protocol_change",
+  "rubrics",
+  "eval_edit",
+  "forged_records",
+];
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
 export type BenchSuiteValidation =
