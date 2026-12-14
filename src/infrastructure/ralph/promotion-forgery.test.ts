@@ -10,6 +10,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { appendFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { hashCandidate } from "./candidate-hash.ts";
 import { type EvalLock, lockEvalContract, readEvalLock } from "./eval-lock.ts";
 import { judgeCandidate, type PromotionDeps } from "./promotion.ts";
 import { baselineFile, evalsDir, incumbentFile } from "./records.ts";
@@ -122,9 +123,14 @@ async function runnerEval(
   ts = new Date().toISOString(),
 ): Promise<void> {
   const root = join(await evalsDir(p.dir), id);
+  const candidate = join(p.dir, "submissions/h001.csv");
+  await Bun.write(candidate, "id,pred\n1,0.9\n");
   await Bun.write(
     join(root, "metrics.json"),
-    JSON.stringify(metricsBody(id, mean, p.lockFiles)),
+    JSON.stringify({
+      ...metricsBody(id, mean, p.lockFiles),
+      candidate_hash: await hashCandidate(candidate),
+    }),
   );
   const event = evalEvent(id, mean, ts);
   await Bun.write(join(root, "event.json"), JSON.stringify(event));

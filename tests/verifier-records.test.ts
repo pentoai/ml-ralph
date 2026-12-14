@@ -18,6 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getResults, readEvents } from "../src/infrastructure/control/ops.ts";
+import { hashCandidate } from "../src/infrastructure/ralph/candidate-hash.ts";
 import {
   type EvalLock,
   lockEvalContract,
@@ -108,6 +109,7 @@ async function runnerEval(mean: number): Promise<string> {
   await Bun.write(
     join(root, "metrics.json"),
     JSON.stringify({
+      candidate_hash: await hashCandidate(join(dir, "train.py")),
       eval_id: id,
       contract_hash: lockFiles["contract.json"],
       evaluate_hash: lockFiles["evaluate.py"],

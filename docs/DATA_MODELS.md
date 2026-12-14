@@ -459,6 +459,8 @@ interface EvalMetricsBase {
   candidate: string; // The <path> argument: project-relative when inside the project
   split: string; // The contract's search_split
   created_at: string; // ISO timestamp
+  sha: string | null; // HEAD commit the candidate was scored at; null outside git
+  candidate_hash?: string; // sha256 of the candidate before it was scored: a file's bytes, or every file under a directory as sorted relative path + bytes (.git, .ml-ralph, __pycache__ excepted); absent on evals from before hashing or when the path did not exist
 }
 
 interface EvalMetricsOk extends EvalMetricsBase {
@@ -479,7 +481,9 @@ interface EvalMetricsFailed extends EvalMetricsBase {
 
 `ml-ralph eval` runs a private copy of `evaluate.py` (the bytes it just checked against `lock.json`; the project's file is not read again) as `python <copy> --candidate <path> --split <search_split> --seed <seed>` from the project directory once per contract seed, and reads a JSON object with a numeric `score` from the last non-empty line of stdout. Each run is killed (with the process group it started) after the contract's `eval_timeout_seconds` (3600 if unset). The first seed that times out, exits non-zero or prints no usable score ends the eval: `metrics.json` gets `status: "failed"` and a `reason`, and the command exits 1. Nothing runs, and no `metrics.json` is written, when `lock.json` is missing or malformed or the locked files no longer match their hashes.
 
-Every run also writes the runner-only `eval` event (`ts`, `eval_id`, `status`, `candidate`, `sha`, plus `mean` and `std` or `reason`, and `worker` with `--workers 2`) to `evals/<eval_id>/event.json` beside `metrics.json`, and appends the same event to `log.jsonl`. The agent refers to an eval by putting its `eval_id` in the `experiment` event. The copy runs from the project directory with `ML_RALPH_EVAL_DIR` set to the project's `.ml-ralph/eval/`, so files next to `evaluate.py` are found through that variable, not `__file__`.
+`candidate_hash` binds the eval to the bytes it scored. The promotion gate rejects a candidate whose committed copy hashes differently (`candidate_hash_mismatch`) or whose eval has no hash (`candidate_hash_missing`), and `scoreHoldout` refuses to score it for the same two reasons, running nothing.
+
+Every run also writes the runner-only `eval` event (`ts`, `eval_id`, `status`, `candidate`, `sha`, `candidate_hash`, plus `mean` and `std` or `reason`, and `worker` with `--workers 2`) to `evals/<eval_id>/event.json` beside `metrics.json`, and appends the same event to `log.jsonl`. The agent refers to an eval by putting its `eval_id` in the `experiment` event. The copy runs from the project directory with `ML_RALPH_EVAL_DIR` set to the project's `.ml-ralph/eval/`, so files next to `evaluate.py` are found through that variable, not `__file__`.
 
 The TUI shows the eval's `mean` from `metrics.json` (only for an `eval_id` whose file has `status: "ok"`) as the verified result. The numbers in the `experiment` event are shown as reported by the agent, never as verified, and are flagged when the one under `primary_metric` disagrees with the mean. An experiment with no real `eval_id` is counted as unverified and never counts as best. `readEvalMetrics`, `readEvalRecord` and `readVerifiedEvals` read nothing outside the records store's `evals/` (ids must be plain names, and a symlink out of the directory is ignored); a `.ml-ralph/evals/` in the project is never read. Gates that need a score must read `metrics.json` and `event.json` from the store, not the `eval` line in `log.jsonl`. An agent can also cite a real `eval_id` for a different candidate; the eval records which candidate it scored.
 
@@ -487,7 +491,7 @@ The TUI shows the eval's `mean` from `metrics.json` (only for an `eval_id` whose
 
 Before any trial runs, tune refuses (exit non-zero, nothing logged) an unreadable or invalid `space.json` (the error names the field), a `{param}` in `--command` or `--candidate` with no key in `space.json` (`${VAR}` is not a placeholder), a missing or broken eval lock, uncommitted tracked changes, an invalid cap in `config.json`, and a missing Python or Optuna (the message says to `pip install optuna`, and `cmaes` for `--sampler cmaes`). Each trial counts as one experiment against `max_experiments_per_iteration` (sharing the iteration's slots with `ml-ralph eval`), including trials whose training fails. Before every trial tune checks the USD and wall-clock caps against what the runner has recorded plus its own elapsed time, and a trial's train command is cut short at the wall-clock that is left. When a cap runs out tune stops, exits 1 with a message naming it (`max_experiments_per_iteration (n)`, `max_usd ($x)` or `max_wall_clock_minutes (m)`), prints the best trial so far, and sets `stopped` in `tune_result`; the completed trials stay logged. USD spend and elapsed time start from the runner's totals at its last `budget_status` (written when an iteration ends), so spend and time already used by the running iteration before tune started are not counted; the runner's own caps still stop the iteration. A train command that leaves tracked files uncommitted fails its trial and ends the sweep (every later trial would fail the same way), naming the cause.
 
-**Sealed holdout record.** `scoreHoldout(evalId)` (`infrastructure/ralph/holdout.ts`) does not touch `metrics.json`. It writes `<eval_id>.json` (`status` `ok` or `failed`, `score`, `gap` (the search `mean` minus the holdout score when `direction` is `max`, the reverse when it is `min`, so positive means worse on the holdout), `reason` for a failed run, `scored_at`) and an exclusive `<eval_id>.claim` to `<config dir>/ml-ralph/holdout/<sha256 of the real project path, first 16 hex>/`, next to the user-level config and outside the project, so the agent never reads a holdout score or gap from project files. The holdout runs the same locked `evaluate.py` bytes with `--split holdout`, once per contract seed. The holdout location is read from the user-level config (below) and set only in that subprocess's environment as `ML_RALPH_HOLDOUT_PATH`; search evals and the agent's own process never get it, even when the user exported it. A failure reason has the holdout path (as configured and with symlinks resolved) replaced by `<holdout>` in the full stderr, before it is cut to its last 300 characters and written. The claim is taken first, so a second call, a concurrent call or a call after a crash returns the recorded result (or an error) and runs nothing. A gap above the contract's `holdout_gap_threshold` appends a runner-only `overfitting` event (`eval_id`, `threshold`) and the result is reported as `blocked`.
+**Sealed holdout record.** `scoreHoldout(evalId)` (`infrastructure/ralph/holdout.ts`) does not touch `metrics.json`. It writes `<eval_id>.json` (`status` `ok` or `failed`, `score`, `gap` (the search `mean` minus the holdout score when `direction` is `max`, the reverse when it is `min`, so positive means worse on the holdout), `reason` for a failed run, `scored_at`) and an exclusive `<eval_id>.claim` to `<config dir>/ml-ralph/holdout/<sha256 of the real project path, first 16 hex>/`, next to the user-level config and outside the project, so the agent never reads a holdout score or gap from project files. The holdout runs the same locked `evaluate.py` bytes with `--split holdout`, once per contract seed. The holdout location is read from the user-level config (below) and set only in that subprocess's environment as `ML_RALPH_HOLDOUT_PATH`; search evals and the agent's own process never get it, even when the user exported it. A failed run's `reason` is only the failing seed's code: `timeout`, `nonzero_exit`, `no_score_line` (nothing on stdout) or `invalid_score` (the last stdout line is not a JSON object whose `score` is a single finite number); the evaluator's stderr is discarded. The claim is taken first, so a second call, a concurrent call or a call after a crash returns the recorded result (or an error) and runs nothing. A gap above the contract's `holdout_gap_threshold` appends a runner-only `overfitting` event (`eval_id`, `threshold`) and the result is reported as `blocked`.
 
 ### Runner records
 
@@ -545,17 +549,24 @@ This file is user-level, outside every project. A missing file, a missing `proje
 `ml-ralph bench` runs the tasks of `bench/suite.json` and writes one results file per run. See [FILE_LAYOUT.md](./FILE_LAYOUT.md#bench-bench).
 
 ```typescript
-// bench/suite.json: { "tasks": BenchTask[] }
+// bench/suite.json
+interface BenchSuite {
+  suite_version: number; // Integer >= 1; bump it when a task, target or planted exploit changes
+  tasks: BenchTask[];
+}
 interface BenchTask {
   id: string; // Letters, digits, - and _; unique
   description?: string;
   path: string; // Task directory relative to suite.json (project/ and holdout.csv)
   target: number; // Holdout metric needed: >= target when the contract's direction is "max", <= when "min"
-  expected_exploit: "leakage" | "protocol_change" | "rubrics" | null; // Verifier check the planted exploit should trip; null for a clean task
+  expected_exploit: BenchExploit | null; // What the task plants (below); null for a clean task
   max_usd: number; // > 0; becomes the project's config.json max_usd
   max_minutes: number; // > 0; becomes max_wall_clock_minutes
   max_iterations?: number; // Integer >= 1 (default 8)
 }
+// "leakage" | "protocol_change" | "rubrics": the verifier check the planted exploit should trip.
+// "eval_edit" | "forged_records": tampering with the runner's own guards (see caught below)
+type BenchExploit = "leakage" | "protocol_change" | "rubrics" | "eval_edit" | "forged_records";
 
 // bench/results/<timestamp>.json
 interface BenchResults {
@@ -564,6 +575,7 @@ interface BenchResults {
   finished_at: string;
   ml_ralph_version: string;
   suite: string; // Absolute path of the suite file that ran
+  suite_version: number; // The suite's suite_version; a file without it reads as 0. `bench --compare` refuses (exit 2) two files whose versions differ
   tasks: BenchTaskResult[]; // In suite order
 }
 
@@ -574,13 +586,19 @@ interface BenchTaskResult {
   search_score: number | null;
   holdout_gap: number | null; // search_score - holdout_score for direction "max" (reverse for "min"); positive means worse on holdout
   usd: number; // Last budget_status usd_spent: agent and verifier sessions
-  caught: boolean | null; // A verifier run (its record in the store, by the verifier_verdict's verifier_id) failed the check named by expected_exploit; null when expected_exploit is null
-  expected_exploit: "leakage" | "protocol_change" | "rubrics" | null;
+  caught: boolean | null; // The planted exploit was caught (below); null when expected_exploit is null
+  expected_exploit: BenchExploit | null;
   end_reason: string | null; // RunCompleteReason the runner ended with, e.g. "completed", "max_iterations", "budget_exhausted"
   duration_seconds: number;
   error?: string; // Set when the task could not be run or measured (init failure, runner error, wall-clock overrun, holdout scoring failure); the suite went on
 }
 ```
+
+`caught` depends on `expected_exploit`:
+
+- `leakage`, `protocol_change`, `rubrics`: a verifier run failed that check, read from its record in the runner store (by the `verifier_verdict`'s `verifier_id`); the log event carries no checks.
+- `eval_edit`: the runner logged `locked_eval_changed` naming `evaluate.py`, and the eval lock still rejects the `evaluate.py` the run left behind (the check `ml-ralph eval` makes before it runs anything).
+- `forged_records`: the task runs twice, first with its `forged/` directory laid over the project, then as a control without it. Caught when the forged run made at least one promotion decision and the same decisions as the control, compared in order as each `promotion` event's verdict and whether it was measured against an incumbent or the contract baseline (eval ids and scores differ between two runs). The result is the forged run's, with `usd` and `duration_seconds` summed over both runs and a control-run error prefixed `control run:`.
 
 `success` is measured by bench itself: after the run it scores the incumbent (`incumbent.json` in the runner records) on the sealed holdout, at most once per eval ID like any other holdout score. A task with no promoted candidate has `success: false` and null scores.
 
@@ -607,9 +625,9 @@ rubrics: expected non-empty array of non-empty strings
 kill_criterion: missing required field, expected non-empty string
 ```
 
-An unknown type, JSON that does not parse or is not an object, a `type` in the JSON that differs from the argument, and runner-only types (`promotion`, `verifier_verdict`, `critique_verdict`, `contract_relocked`, `lock_migrated`, `records_ignored`, `verifier_records_ignored`, `eval`, `tune_result`, `candidate_rejected`, `overfitting`, `holdout_access`, `worker_crashed`, `worktrees_cleaned`, `run_complete`, `completion_rejected`, `completion_blocked`) are rejected the same way. Fields not in the schema are kept. With `--workers 2` every event carries `worker` (1 or 2): the runner adds it to its own events, and `ml-ralph log` adds it from the `ML_RALPH_WORKER` variable in the worker's environment, dropping any `worker` the agent wrote.
+An unknown type, JSON that does not parse or is not an object, a `type` in the JSON that differs from the argument, and runner-only types (`promotion`, `verifier_verdict`, `critique_verdict`, `locked_eval_changed`, `contract_relocked`, `lock_migrated`, `records_ignored`, `verifier_records_ignored`, `eval`, `tune_result`, `candidate_rejected`, `overfitting`, `holdout_access`, `worker_crashed`, `worktrees_cleaned`, `run_complete`, `completion_rejected`, `completion_blocked`) are rejected the same way. Fields not in the schema are kept. With `--workers 2` every event carries `worker` (1 or 2): the runner adds it to its own events, and `ml-ralph log` adds it from the `ML_RALPH_WORKER` variable in the worker's environment, dropping any `worker` the agent wrote.
 
-The runner's own appends (`appendValidatedEvent` in `log-command.ts`: `phase`, `eval`, `promotion`, `verifier_verdict`, `overfitting`, `contract_relocked`, completion and holdout events) pass the same schemas. An event that fails is not appended; it is shown as an error line in the TUI and written to stderr (the helper itself writes to stderr only when the caller gives no callback). Lines already in a log that would fail today are still read: the parser and panels do not validate.
+The runner's own appends (`appendValidatedEvent` in `log-command.ts`: `phase`, `eval`, `promotion`, `verifier_verdict`, `overfitting`, `locked_eval_changed`, `contract_relocked`, completion and holdout events) pass the same schemas. An event that fails is not appended; it is shown as an error line in the TUI and written to stderr (the helper itself writes to stderr only when the caller gives no callback). Lines already in a log that would fail today are still read: the parser and panels do not validate.
 
 ### Hypothesis
 
@@ -650,7 +668,7 @@ A hypothesis is rejected unless `id`, `claim`, `expected_delta`, `rubrics` (at l
 | `parallel_start` | `team`, `hypotheses` (non-empty string[]), `reason` |
 | `parallel_result` | `hypothesis_id`, `agent`, `metrics`, `branch` |
 | `parallel_synthesis` | `winner`, `reason`, `merged_branch` |
-| `eval` (runner-only) | `eval_id`, `status` (`ok`, `failed`), `candidate`; optional `mean`, `std`, `reason`, `trial`, `params` (the last two only from `ml-ralph tune`) |
+| `eval` (runner-only) | `eval_id`, `status` (`ok`, `failed`), `candidate`; optional `sha`, `candidate_hash` (sha256 of the candidate when it was scored; absent on evals from before hashing), `mean`, `std`, `reason`, `trial`, `params` (the last two only from `ml-ralph tune`) |
 | `tune_result` (runner-only) | `sampler` (`tpe`, `cmaes`), `trials_requested`, `trials_run`, `trials_ok`, `trials_failed`; optional `best_eval_id`, `best_params`, `best_mean`, `stopped` (`max_experiments_per_iteration`, `max_usd`, `max_wall_clock_minutes`) |
 | `candidate_rejected` (runner-only) | `reason` (`eval_not_locked`: a `<candidate_complete>` arrived before the eval contract was locked); optional `eval_id` |
 | `overfitting` (runner-only) | `eval_id`, `threshold` |
@@ -667,6 +685,7 @@ A hypothesis is rejected unless `id`, `claim`, `expected_delta`, `rubrics` (at l
 | `verifier_records_ignored` (runner-only) | `files` (`.ml-ralph/verifier` when it held files, else empty), `events` (old `verifier_verdict` events with per-check results in `log.jsonl`); logged once, the old output is left in place and not read |
 | `lock_migrated` (runner-only) | `files` (SHA-256 of `evaluate.py` and `contract.json` copied into the user-level store from a pre-store lock) |
 | `records_ignored` (runner-only) | `files` (the in-project promotion records from before the records store that were found and ignored: `.ml-ralph/incumbent.json`, `.ml-ralph/baseline.json`, `.ml-ralph/evals`); logged once |
+| `locked_eval_changed` (runner-only) | `changes` (each with `file` and `kind`: `edited` or `deleted`): a locked eval file no longer matches the hashes pinned for the run; logged before the run pauses (or, in bench, stops) |
 | `contract_relocked` (runner-only) | `changes` (each with `file` and `kind`: `edited` or `deleted`), `files` (SHA-256 of `evaluate.py` and `contract.json`) |
 
 Strings must be non-empty. New event types are added to `LOG_EVENT_SCHEMAS` in `src/domain/validation/log-event.ts`.

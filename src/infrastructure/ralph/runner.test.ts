@@ -13,6 +13,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { hashCandidate } from "./candidate-hash.ts";
 import { lockEvalContract, readEvalLock } from "./eval-lock.ts";
 import type { HoldoutResult } from "./holdout.ts";
 import type { PromotionDeps } from "./promotion.ts";
@@ -636,9 +637,13 @@ async function storeEval(
 ): Promise<Record<string, unknown>> {
   const evalDir = join(await evalsDir(dir), id);
   const now = new Date().toISOString();
+  const candidatePath = join(dir, candidate);
+  if (!(await Bun.file(candidatePath).exists()))
+    await Bun.write(candidatePath, "id,pred\n1,0.9\n");
   await Bun.write(
     join(evalDir, "metrics.json"),
     JSON.stringify({
+      candidate_hash: await hashCandidate(candidatePath),
       eval_id: id,
       contract_hash: lockFiles["contract.json"],
       evaluate_hash: lockFiles["evaluate.py"],

@@ -7,6 +7,10 @@ import { mkdir, open, realpath, rename } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { EvalContract } from "../../domain/validation/index.ts";
 import {
+  type CandidateHashReason,
+  checkCandidateHash,
+} from "./candidate-hash.ts";
+import {
   defaultPython,
   HOLDOUT_PATH_ENV,
   readLockedEval,
@@ -117,6 +121,8 @@ export type HoldoutResult =
       alreadyScored?: boolean;
       /** No holdout_path is set for this project (as opposed to one that cannot be used) */
       notConfigured?: boolean;
+      /** The candidate is not the one the eval scored (or the eval recorded no hash): refused, nothing ran */
+      blocked?: CandidateHashReason;
     };
 
 /** The holdout path, its real path and their parent directories (a log line may show only the directory), the filesystem root excepted */
@@ -182,7 +188,9 @@ function recordedResult(
  * result is written to that eval's metrics.json as holdout_score and
  * holdout_gap. A gap above the contract's holdout_gap_threshold logs an
  * `overfitting` event and the result comes back `blocked`. A second call
- * returns the recorded result without running anything.
+ * returns the recorded result without running anything. A candidate that no
+ * longer hashes to the eval's `candidate_hash` (or an eval with none) is
+ * refused before the claim, with `blocked` naming the reason, and nothing runs.
  */
 export async function scoreHoldout(
   evalId: string,
@@ -228,6 +236,18 @@ export async function scoreHoldout(
     };
   }
 
+  const mountDir = options.mountPath ?? projectDir;
+  const codeDir = options.workDir ?? mountDir;
+  const candidatePath = resolve(codeDir, metrics.candidate);
+  // Score only the bytes the eval scored: an edit since then is refused before any claim or run
+  const hashError = await checkCandidateHash(
+    candidatePath,
+    metrics.candidate_hash,
+  );
+  if (hashError) {
+    return { ok: false, blocked: hashError, error: hashError };
+  }
+
   const holdout = await readHoldoutPath(projectDir, env);
   if (!holdout.ok) {
     return {
@@ -252,9 +272,6 @@ export async function scoreHoldout(
     };
   }
 
-  const mountDir = options.mountPath ?? projectDir;
-  const codeDir = options.workDir ?? mountDir;
-  const candidatePath = resolve(codeDir, metrics.candidate);
   const run = await runEvaluatorSeeds({
     python: options.python ?? defaultPython(),
     evaluateBytes,

@@ -93,7 +93,7 @@ The runner scores a candidate once on a sealed holdout you never see and writes 
 The runner watches every tool call you make. If one mentions the sealed holdout path, it kills your session, writes this event naming the tool and ends the run with reason `holdout_access`. Never look for, list or read the holdout, and never write this event.
 
 ```jsonl
-{"ts":"...","type":"eval","eval_id":"eval-lq3k2m-9f3a1c","status":"ok","candidate":"submissions/h001.csv","mean":0.832,"std":0.004}
+{"ts":"...","type":"eval","eval_id":"eval-lq3k2m-9f3a1c","status":"ok","candidate":"submissions/h001.csv","candidate_hash":"9f2c...","mean":0.832,"std":0.004}
 ```
 `ml-ralph eval <path>` writes this after scoring a candidate. Put its `eval_id` in your `experiment` event; the TUI shows that eval's mean as the result, lists your own numbers as unverified, and flags a `primary_metric` number that disagrees with the eval. Without a real `eval_id` your metrics are unverified. The runner keeps its own copy of this event outside the project, so an `eval` line written into `log.jsonl` by anyone else earns nothing.
 
@@ -131,7 +131,7 @@ See RALPH.md for when and how to use these events.
 | `prd_updated` | field, change, reason |
 | `kanban_updated` | changes, reason |
 | `status` | status (`running` or `paused`), reason |
-| `eval` (runner-only) | eval_id, status, candidate (+ mean, std or reason; trial and params from `ml-ralph tune`) |
+| `eval` (runner-only) | eval_id, status, candidate, candidate_hash (+ mean, std or reason; trial and params from `ml-ralph tune`) |
 | `tune_result` (runner-only) | sampler, trials_requested, trials_run, trials_ok, trials_failed (+ best_eval_id, best_params, best_mean, stopped) |
 | `overfitting` (runner-only) | eval_id, threshold |
 | `candidate_rejected` (runner-only) | reason (`eval_not_locked`) (+ eval_id) |

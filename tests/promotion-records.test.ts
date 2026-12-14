@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runControlCommand } from "../src/infrastructure/control/cli.ts";
 import { getResults } from "../src/infrastructure/control/ops.ts";
+import { hashCandidate } from "../src/infrastructure/ralph/candidate-hash.ts";
 import {
   type EvalLock,
   lockEvalContract,
@@ -58,9 +59,12 @@ const logEvents = async () =>
 async function runnerEval(mean: number): Promise<string> {
   const id = `eval-rec-${++evalCounter}`;
   const root = join(await evalsDir(dir), id);
+  const candidate = join(dir, "submissions/h001.csv");
+  await Bun.write(candidate, "id,pred\n1,0.9\n");
   await Bun.write(
     join(root, "metrics.json"),
     JSON.stringify({
+      candidate_hash: await hashCandidate(candidate),
       eval_id: id,
       contract_hash: lockFiles["contract.json"],
       evaluate_hash: lockFiles["evaluate.py"],

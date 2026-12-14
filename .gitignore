@@ -39,3 +39,5 @@ secrets.json
 
 # Bench seed projects ship their approved PRD and eval contract
 !bench/tasks/*/project/.ml-ralph/
+# ...and fake-records ships the forged in-project records bench plants
+!bench/tasks/*/forged/.ml-ralph/
