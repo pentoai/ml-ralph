@@ -3,7 +3,7 @@
  * read-only `claude -p` session so the agent never grades its own work.
  */
 
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { JsonFileStore } from "../file-store/index.ts";
@@ -14,22 +14,29 @@ import {
 } from "./log-command.ts";
 import { readLogFile } from "./log-parser.ts";
 import type { VerifierVerdictEvent } from "./templates.ts";
+import {
+  isLegacyVerifierEvent,
+  type VerifierChecks,
+  type VerifierReason,
+  writeVerifierRecord,
+} from "./verifier-records.ts";
 
 const DEFAULT_RECENT_EVENTS = 50;
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 /** Time between SIGTERM and SIGKILL when the verifier times out */
 const DEFAULT_KILL_GRACE_MS = 5000;
 const MAX_DIFF_CHARS = 120_000;
-const MAX_FEEDBACK_REASON_CHARS = 200;
+const MAX_VERIFIER_REASON_CHARS = 500;
 
 /** Tools the verifier may use: reading only */
 const ALLOWED_TOOLS = "Read,Grep,Glob";
 /** Write and shell tools, denied explicitly on top of the allow-list */
 const DENIED_TOOLS = "Write,Edit,MultiEdit,NotebookEdit,Bash";
 
+/** The verifier's parsed answer; stays in the runner's store */
 export interface VerifierVerdict {
   verdict: "approve" | "reject";
-  checks: VerifierVerdictEvent["checks"];
+  checks: VerifierChecks;
   reason: string;
 }
 
@@ -43,7 +50,7 @@ export interface VerifyCandidateOptions {
   incumbentRef?: string;
   /** Git ref of the baseline, used when there is no incumbent yet */
   baselineRef: string;
-  /** Verification id, used as the output file name (default: generated) */
+  /** Verification id, used as the stored output's file name (default: generated) */
   id?: string;
   /** Executable to spawn (default "claude"); tests point it at a stub */
   claudeBin?: string;
@@ -56,11 +63,16 @@ export interface VerifyCandidateOptions {
   worker?: number;
 }
 
-export interface VerifyCandidateResult extends VerifierVerdict {
+/**
+ * What the runner acts on. Per-check results and the verifier's own text are
+ * not here: they go only to the store outside the project.
+ */
+export interface VerifyCandidateResult {
   id: string;
-  /** Path of the saved full verifier output, relative to the project */
-  outputPath: string;
-  /** Terse text for the agent's next prompt: verdict plus at most one line of reason */
+  verdict: "approve" | "reject";
+  /** Coded by the runner from the verdict, never the verifier's text */
+  reason: VerifierReason;
+  /** Terse text for the agent's next prompt: verdict plus the coded reason */
   feedback: string;
   /** Why the run failed, when reason is "verifier_error". Never shown to the agent */
   error?: string;
@@ -68,7 +80,7 @@ export interface VerifyCandidateResult extends VerifierVerdict {
   costUsd?: number;
 }
 
-const ERROR_CHECKS: VerifierVerdict["checks"] = {
+const ERROR_CHECKS: VerifierChecks = {
   leakage: "unknown",
   protocol_change: "unknown",
   rubrics: "unknown",
@@ -214,22 +226,27 @@ function validateVerdict(value: unknown): VerifierVerdict | null {
   };
 }
 
+/** The coded reason for a verdict: no verifier text can reach the project */
+export function verdictReason(verdict: VerifierVerdict | null): VerifierReason {
+  if (!verdict) return "verifier_error";
+  return verdict.verdict === "approve" ? "checks_passed" : "checks_failed";
+}
+
 /**
- * The only text the agent sees: the verdict plus at most one line of reason.
- * Per-check results and the full output stay in the runner's files.
+ * The only text the agent sees: the verdict plus the coded reason. Per-check
+ * results and the verifier's own reason stay in the runner's store.
  */
 export function formatVerdictForAgent(
   verdict: VerifierVerdict["verdict"],
-  reason: string,
+  reason: VerifierReason,
 ): string {
+  return `Verifier verdict: ${verdict} - ${reason}`;
+}
+
+/** The verifier's own reason, one line, for the store only */
+function storedReason(reason: string): string | undefined {
   const line = (reason.split("\n").find((l) => l.trim()) ?? "").trim();
-  const clipped =
-    line.length > MAX_FEEDBACK_REASON_CHARS
-      ? `${line.slice(0, MAX_FEEDBACK_REASON_CHARS - 3)}...`
-      : line;
-  return clipped
-    ? `Verifier verdict: ${verdict} - ${clipped}`
-    : `Verifier verdict: ${verdict}`;
+  return line ? line.slice(0, MAX_VERIFIER_REASON_CHARS) : undefined;
 }
 
 async function gitDiff(
@@ -330,15 +347,15 @@ function makeId(): string {
  *
  * Fails closed: a crash, a timeout, a missing contract, a bad git ref or
  * unparseable output all yield `reject` with reason `verifier_error`.
- * The full output is saved to `.ml-ralph/verifier/<id>.json` and a
- * `verifier_verdict` event is appended to the log.
+ * The full output and per-check results are saved in the runner's store
+ * outside the project (`verifier-records.ts`); the log gets a
+ * `verifier_verdict` event with only the verdict and a coded reason.
  */
 export async function verifyCandidate(
   options: VerifyCandidateOptions,
 ): Promise<VerifyCandidateResult> {
   const { projectPath, hypothesis } = options;
   const id = (options.id ?? makeId()).replace(/[^A-Za-z0-9._-]/g, "_");
-  const outputPath = `.ml-ralph/verifier/${id}.json`;
   const started = Date.now();
 
   const config = await new JsonFileStore(projectPath).readConfig();
@@ -363,8 +380,12 @@ export async function verifyCandidate(
       readContract(projectPath),
       readLogFile(projectPath),
     ]);
+    // Verdict events from before the store carry per-check results: never read them
+    const current = events.filter(
+      (e) => !isLegacyVerifierEvent(e as unknown as Record<string, unknown>),
+    );
     const recentEvents = (
-      recentCount > 0 ? events.slice(-recentCount) : []
+      recentCount > 0 ? current.slice(-recentCount) : []
     ).map((e) => JSON.stringify(e));
 
     const prompt = buildVerifierPrompt({
@@ -400,50 +421,40 @@ export async function verifyCandidate(
     if (sandboxDir) await rm(sandboxDir, { recursive: true, force: true });
   }
 
-  const final: VerifierVerdict = verdict ?? {
-    verdict: "reject",
-    checks: ERROR_CHECKS,
-    reason: "verifier_error",
-  };
-
+  const reason = verdictReason(verdict);
+  const finalVerdict = verdict?.verdict ?? "reject";
   const result: VerifyCandidateResult = {
-    ...final,
     id,
-    outputPath,
-    feedback: formatVerdictForAgent(final.verdict, final.reason),
+    verdict: finalVerdict,
+    reason,
+    feedback: formatVerdictForAgent(finalVerdict, reason),
     ...(error ? { error } : {}),
     ...(costUsd !== undefined ? { costUsd } : {}),
   };
 
-  await mkdir(`${projectPath}/.ml-ralph/verifier`, { recursive: true });
-  await Bun.write(
-    `${projectPath}/${outputPath}`,
-    JSON.stringify(
-      {
-        id,
-        ts: new Date().toISOString(),
-        hypothesis_id: hypothesis.id,
-        model: model ?? null,
-        duration_ms: Date.now() - started,
-        ...final,
-        ...(error ? { error } : {}),
-        raw_output: raw?.stdout ?? null,
-        raw_stderr: raw?.stderr ?? null,
-      },
-      null,
-      2,
-    ),
-  );
+  const verifierReason = verdict ? storedReason(verdict.reason) : undefined;
+  await writeVerifierRecord(projectPath, {
+    id,
+    ts: new Date().toISOString(),
+    hypothesis_id: hypothesis.id,
+    model: model ?? null,
+    duration_ms: Date.now() - started,
+    verdict: finalVerdict,
+    reason,
+    checks: verdict?.checks ?? ERROR_CHECKS,
+    ...(verifierReason ? { verifier_reason: verifierReason } : {}),
+    ...(error ? { error } : {}),
+    raw_output: raw?.stdout ?? null,
+    raw_stderr: raw?.stderr ?? null,
+  });
 
   const event: Omit<VerifierVerdictEvent, "ts"> = {
     type: "verifier_verdict",
-    id,
-    verdict: final.verdict,
-    checks: final.checks,
-    reason: final.reason,
+    verifier_id: id,
+    verdict: finalVerdict,
+    reason,
     ...(model ? { model } : {}),
     ...(costUsd !== undefined ? { cost_usd: costUsd } : {}),
-    output_path: outputPath,
   };
   await appendValidatedEvent(
     projectPath,

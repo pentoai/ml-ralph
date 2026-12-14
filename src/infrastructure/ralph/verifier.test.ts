@@ -10,8 +10,10 @@ import {
   buildVerifierArgs,
   formatVerdictForAgent,
   parseVerdict,
+  verdictReason,
   verifyCandidate,
 } from "./verifier.ts";
+import { readVerifierRecord, verifierDir } from "./verifier-records.ts";
 
 const APPROVE = {
   verdict: "approve",
@@ -171,10 +173,12 @@ describe("verifyCandidate: verdicts", () => {
   test("approve", async () => {
     const result = await verify();
     expect(result.verdict).toBe("approve");
-    expect(result.checks).toEqual(APPROVE.checks);
-    expect(result.reason).toBe("clean diff");
-    expect(result.feedback).toBe("Verifier verdict: approve - clean diff");
+    expect(result.reason).toBe("checks_passed");
+    expect(result.feedback).toBe("Verifier verdict: approve - checks_passed");
     expect(result.error).toBeUndefined();
+    expect((await readVerifierRecord(dir, "v1"))?.checks).toEqual(
+      APPROVE.checks,
+    );
   });
 
   test("approve with JSON in a code fence", async () => {
@@ -184,44 +188,49 @@ describe("verifyCandidate: verdicts", () => {
     expect((await verify()).verdict).toBe("approve");
   });
 
-  test("reject passes back the verdict and one line of reason only", async () => {
+  test("reject passes back the verdict and a coded reason only", async () => {
     await stubReplies(envelope(REJECT));
     const result = await verify();
     expect(result.verdict).toBe("reject");
-    expect(result.checks.leakage).toBe("fail");
-    expect(result.feedback).toBe(
-      "Verifier verdict: reject - test labels used in target encoding",
-    );
-    expect(result.feedback).not.toContain("\n");
-    expect(result.feedback).not.toContain("second line");
+    expect(result.reason).toBe("checks_failed");
+    expect(result.feedback).toBe("Verifier verdict: reject - checks_failed");
+    expect(JSON.stringify(result)).not.toContain("target encoding");
+    expect(JSON.stringify(result)).not.toContain("leakage");
   });
 
-  test("saves the full output and logs a verifier_verdict event", async () => {
+  test("saves the full output in the store and logs only verdict and code", async () => {
     const stdout = envelope(REJECT, { total_cost_usd: 0.02 });
     await stubReplies(stdout);
     const result = await verify();
-
-    expect(result.outputPath).toBe(".ml-ralph/verifier/v1.json");
-    const saved = await Bun.file(`${dir}/${result.outputPath}`).json();
-    expect(saved.verdict).toBe("reject");
-    expect(saved.checks).toEqual(REJECT.checks);
-    expect(saved.reason).toBe(REJECT.reason);
-    expect(saved.hypothesis_id).toBe("H-001");
-    expect(saved.raw_output).toBe(stdout);
     expect(result.costUsd).toBe(0.02);
 
-    const events = await readLogTypes();
-    const event = events.at(-1);
-    expect(event).toMatchObject({
-      type: "verifier_verdict",
-      id: "v1",
+    const saved = await readVerifierRecord(dir, "v1");
+    expect(saved).toMatchObject({
       verdict: "reject",
+      reason: "checks_failed",
       checks: REJECT.checks,
-      reason: REJECT.reason,
-      cost_usd: 0.02,
-      output_path: ".ml-ralph/verifier/v1.json",
+      verifier_reason: "test labels used in target encoding",
+      hypothesis_id: "H-001",
+      raw_output: stdout,
     });
-    expect(typeof event?.ts).toBe("string");
+    // The store is outside the project, keyed like the other records
+    expect((await verifierDir(dir)).startsWith(dir)).toBe(false);
+    expect(await Bun.file(`${dir}/.ml-ralph/verifier/v1.json`).exists()).toBe(
+      false,
+    );
+
+    const event = (await readLogTypes()).at(-1);
+    expect(event).toEqual({
+      ts: expect.any(String),
+      type: "verifier_verdict",
+      verifier_id: "v1",
+      verdict: "reject",
+      reason: "checks_failed",
+      cost_usd: 0.02,
+    });
+    const log = await Bun.file(`${dir}/.ml-ralph/log.jsonl`).text();
+    expect(log).not.toContain("target encoding");
+    expect(log).not.toContain("leakage");
   });
 });
 
@@ -234,9 +243,9 @@ describe("verifyCandidate: verifier_error", () => {
     expect(result.reason).toBe("verifier_error");
     expect(result.feedback).toBe("Verifier verdict: reject - verifier_error");
     expect(result.error).toContain(detail);
-    const saved = await Bun.file(`${dir}/${result.outputPath}`).json();
-    expect(saved.reason).toBe("verifier_error");
-    expect(saved.error).toContain(detail);
+    const saved = await readVerifierRecord(dir, result.id);
+    expect(saved?.reason).toBe("verifier_error");
+    expect(saved?.error).toContain(detail);
     expect((await readLogTypes()).at(-1)).toMatchObject({
       type: "verifier_verdict",
       verdict: "reject",
@@ -383,8 +392,9 @@ describe("verifyCandidate: session flags", () => {
     await verify();
     const args = await stubArgs();
     expect(args[args.indexOf("--model") + 1]).toBe("claude-opus-5-5");
-    const saved = await Bun.file(`${dir}/.ml-ralph/verifier/v1.json`).json();
-    expect(saved.model).toBe("claude-opus-5-5");
+    expect((await readVerifierRecord(dir, "v1"))?.model).toBe(
+      "claude-opus-5-5",
+    );
   });
 });
 
@@ -443,15 +453,19 @@ describe("parseVerdict and formatVerdictForAgent", () => {
     expect(parseVerdict(JSON.stringify({ ...REJECT, reason: 3 }))).toBeNull();
   });
 
-  test("clips a long reason to one short line", () => {
-    const text = formatVerdictForAgent("reject", "x".repeat(500));
-    expect(text.length).toBeLessThan(260);
-    expect(text).not.toContain("\n");
+  test("the agent's text is the verdict and a coded reason", () => {
+    expect(formatVerdictForAgent("reject", "checks_failed")).toBe(
+      "Verifier verdict: reject - checks_failed",
+    );
   });
 
-  test("returns just the verdict when there is no reason", () => {
-    expect(formatVerdictForAgent("approve", "  \n")).toBe(
-      "Verifier verdict: approve",
+  test("codes come from the verdict, never the verifier's text", () => {
+    expect(verdictReason(null)).toBe("verifier_error");
+    expect(verdictReason(parseVerdict(JSON.stringify(APPROVE)))).toBe(
+      "checks_passed",
+    );
+    expect(verdictReason(parseVerdict(JSON.stringify(REJECT)))).toBe(
+      "checks_failed",
     );
   });
 });
@@ -479,5 +493,26 @@ describe("verifyCandidate: verdict event validation", () => {
       delete fields.bogus;
       stderr.mockRestore();
     }
+  });
+});
+
+describe("verifyCandidate: old verdict events", () => {
+  test("verifier_verdict events from before the store never reach the prompt", async () => {
+    await Bun.write(
+      `${dir}/.ml-ralph/log.jsonl`,
+      `${JSON.stringify({
+        ts: "t",
+        type: "verifier_verdict",
+        id: "old",
+        verdict: "reject",
+        checks: { leakage: "fail", protocol_change: "pass", rubrics: "pass" },
+        reason: "legacy-check-text",
+        output_path: ".ml-ralph/verifier/old.json",
+      })}\n${JSON.stringify({ ts: "t", type: "learning", insight: "kept" })}\n`,
+    );
+    await verify();
+    const prompt = await stubPrompt();
+    expect(prompt).toContain("kept");
+    expect(prompt).not.toContain("legacy-check-text");
   });
 });

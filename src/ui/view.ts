@@ -11,6 +11,7 @@ import type {
 } from "../infrastructure/control/ops.ts";
 import type { OutputLine } from "../infrastructure/control/run-store.ts";
 import { formatBudget } from "../infrastructure/ralph/budget.ts";
+import type { VerifierRecord } from "../infrastructure/ralph/index.ts";
 import type { RalphEvent } from "../infrastructure/ralph/templates.ts";
 import { type ColorName, colors } from "./theme/colors.ts";
 import { formatLogActivity } from "./widgets/log-event-formatter.ts";
@@ -217,6 +218,37 @@ export function resultLines(results: ResultsReport | null): Line[] {
         { wrap: true },
       ),
     );
+  }
+  return out;
+}
+
+const CHECK_MARK = { pass: "✓", fail: "✗", unknown: "?" } as const;
+
+/**
+ * The verifier's per-check results, newest first. They come from the runner's
+ * store outside the project; the log only has the verdict and a coded reason.
+ */
+export function verifierLines(records: VerifierRecord[]): Line[] {
+  if (records.length === 0) return [];
+  const out: Line[] = [
+    line(""),
+    line("Verifier checks (newest first)", colors.textMuted),
+  ];
+  for (const r of records) {
+    const checks = (["leakage", "protocol_change", "rubrics"] as const)
+      .map((c) => `${c} ${CHECK_MARK[r.checks[c]] ?? "?"}`)
+      .join("  ");
+    out.push(
+      line(
+        `${r.verdict.padEnd(7)} ${r.hypothesis_id}  ${checks}`,
+        r.verdict === "approve" ? colors.accentGreen : colors.accentYellow,
+      ),
+    );
+    if (r.verifier_reason) {
+      out.push(
+        line(`  ${r.verifier_reason}`, colors.textSecondary, { wrap: true }),
+      );
+    }
   }
   return out;
 }

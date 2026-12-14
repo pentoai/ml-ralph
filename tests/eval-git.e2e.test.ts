@@ -155,10 +155,8 @@ describe("promotion tags ralph/best", () => {
   const verify: PromotionDeps["verify"] = async () => ({
     id: "v-1",
     verdict: "approve",
-    checks: { leakage: "pass", protocol_change: "pass", rubrics: "pass" },
-    reason: "ok",
-    outputPath: ".ml-ralph/verifier/v-1.json",
-    feedback: "Verifier verdict: approve - ok",
+    reason: "checks_passed",
+    feedback: "Verifier verdict: approve - checks_passed",
   });
 
   async function promote() {

@@ -8,6 +8,11 @@ import type { AblationOutcome, AblationRow } from "./ablation.ts";
 import { readEvalMetrics } from "./eval-metrics.ts";
 import { readHoldoutScore } from "./holdout.ts";
 import { readIncumbent } from "./promotion.ts";
+import {
+  isLegacyVerifierEvent,
+  VERIFIER_REASONS,
+  type VerifierReason,
+} from "./verifier-records.ts";
 
 /** Why a run ended, as the report states it */
 export type ReportEndReason =
@@ -249,6 +254,36 @@ async function readProblem(projectPath: string): Promise<string> {
   }
 }
 
+/**
+ * The verifier's verdict and coded reason, never its checks (those stay in the
+ * runner's store): for the incumbent's promotion, and the run's last verdict
+ * when that is a different one. Events from before the store are skipped.
+ */
+function verifierVerdictLines(
+  events: LogEvent[],
+  incumbentVerifierId?: string,
+): string[] {
+  const verdicts = events.filter(
+    (e) =>
+      e.type === "verifier_verdict" &&
+      !isLegacyVerifierEvent(e) &&
+      (e.verdict === "approve" || e.verdict === "reject") &&
+      VERIFIER_REASONS.includes(e.reason as VerifierReason),
+  );
+  const text = (e: LogEvent) => `${e.verdict} (${e.reason})`;
+  const lines: string[] = [];
+  const forIncumbent = incumbentVerifierId
+    ? verdicts.findLast((e) => e.verifier_id === incumbentVerifierId)
+    : undefined;
+  if (forIncumbent)
+    lines.push(`- Incumbent verifier verdict: ${text(forIncumbent)}`);
+  const last = verdicts.at(-1);
+  if (last && last !== forIncumbent) {
+    lines.push(`- Last verifier verdict: ${text(last)}`);
+  }
+  return lines;
+}
+
 async function incumbentLines(
   projectPath: string,
   events: LogEvent[],
@@ -298,6 +333,12 @@ async function renderReport(input: ReportInput): Promise<string> {
     "",
     `- End reason: ${input.endReason}`,
     ...(await incumbentLines(projectPath, events)),
+    ...verifierVerdictLines(
+      events,
+      await readIncumbent(projectPath).then((r) =>
+        r.state === "ok" ? r.incumbent.verifier_id : undefined,
+      ),
+    ),
     "",
     "## Claims",
     "",

@@ -127,9 +127,7 @@ const verifyStub =
   async () => ({
     id: "v",
     verdict: "approve",
-    reason: "ok",
-    checks: { leakage: "pass", protocol_change: "pass", rubrics: "pass" },
-    outputPath: ".ml-ralph/verifier/v.json",
+    reason: "checks_passed",
     feedback: "approve",
     ...(cost !== undefined ? { costUsd: cost } : {}),
   });

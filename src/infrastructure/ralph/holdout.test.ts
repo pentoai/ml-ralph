@@ -608,14 +608,8 @@ describe("a failed holdout seed reports only a code", () => {
     const approve = {
       id: "v-1",
       verdict: "approve" as const,
-      reason: "looks fine",
-      checks: {
-        leakage: "pass",
-        protocol_change: "pass",
-        rubrics: "pass",
-      } as const,
-      outputPath: ".ml-ralph/verifier/v-1.json",
-      feedback: "Verifier verdict: approve",
+      reason: "checks_passed" as const,
+      feedback: "Verifier verdict: approve - checks_passed",
     };
     const runner = new LeakyCandidate({
       projectPath: dir,

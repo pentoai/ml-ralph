@@ -192,9 +192,7 @@ const promotionDeps = (): Partial<PromotionDeps> => ({
     return {
       id,
       verdict: "approve",
-      reason: "fine",
-      checks: { leakage: "pass", protocol_change: "pass", rubrics: "pass" },
-      outputPath: `.ml-ralph/verifier/${id}.json`,
+      reason: "checks_passed",
       feedback: "Verifier verdict: approve",
       ...(options.worker ? {} : {}),
     };
