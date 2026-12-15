@@ -50,7 +50,13 @@ import { readGpuHours } from "./gpu-hours.ts";
 import { formatHints, HintQueue } from "./hints.ts";
 import { type HoldoutResult, scoreHoldout } from "./holdout.ts";
 import { readHoldoutPath } from "./holdout-config.ts";
-import { type HoldoutNeedles, loadHoldoutNeedles } from "./holdout-guard.ts";
+import {
+  type HoldoutNeedles,
+  loadHoldoutNeedles,
+  loadStoreNeedles,
+  type RunnerStore,
+  type StoreNeedles,
+} from "./holdout-guard.ts";
 import { IdleStop, readMaxIdleIterations } from "./idle.ts";
 import { refreshRalphMd } from "./ralph-md.ts";
 import {
@@ -120,6 +126,7 @@ export type RunCompleteReason =
   | "max_iterations"
   | "contract_changed"
   | "holdout_access"
+  | "records_access"
   | "budget_exhausted"
   | "idle";
 
@@ -284,7 +291,13 @@ export class RalphRunner {
   /** eval_ids the completion gate has asked scoreHoldout about in this run */
   private holdoutScored = new Set<string>();
   private holdoutNeedles: HoldoutNeedles = [];
-  private holdoutAccess: { toolName: string; worker: WorkerCtx } | null = null;
+  private storeNeedles: StoreNeedles[] = [];
+  /** The tool call that named the holdout, or (with `store`) one of the runner's stores */
+  private holdoutAccess: {
+    toolName: string;
+    worker: WorkerCtx;
+    store?: RunnerStore;
+  } | null = null;
   private pinnedHashes: EvalLock["files"] | null = null;
   private budgetCaps: BudgetCaps = {};
   private budgetRunId = "";
@@ -514,6 +527,7 @@ export class RalphRunner {
         });
 
         this.holdoutNeedles = await loadHoldoutNeedles(this.config.projectPath);
+        this.storeNeedles = await loadStoreNeedles();
         // Every ready worker runs its iteration; the faster one waits here for the other
         let waiting = active.length;
         const outcomes = await Promise.allSettled(
@@ -541,7 +555,7 @@ export class RalphRunner {
 
         const access = this.holdoutAccessed();
         if (access) {
-          await this.endForHoldoutAccess(access.toolName, access.worker);
+          await this.endForGuardAccess(access);
           return;
         }
 
@@ -1089,8 +1103,29 @@ export class RalphRunner {
   }
 
   /** The tool call that named the holdout in this run, if any (a method so TS does not narrow the field across awaits) */
-  private holdoutAccessed(): { toolName: string; worker: WorkerCtx } | null {
+  private holdoutAccessed(): {
+    toolName: string;
+    worker: WorkerCtx;
+    store?: RunnerStore;
+  } | null {
     return this.holdoutAccess;
+  }
+
+  /** End the run for the guard's hit: a store names records_access, otherwise holdout_access */
+  private async endForGuardAccess(access: {
+    toolName: string;
+    worker: WorkerCtx;
+    store?: RunnerStore;
+  }): Promise<void> {
+    if (access.store) {
+      await this.endForRecordsAccess(
+        access.toolName,
+        access.store,
+        access.worker,
+      );
+    } else {
+      await this.endForHoldoutAccess(access.toolName, access.worker);
+    }
   }
 
   /**
@@ -1111,6 +1146,28 @@ export class RalphRunner {
       w,
     );
     await this.endRun("holdout_access");
+  }
+
+  /**
+   * The agent's tool call named one of the runner's stores (records, locks or
+   * runs) and its claude process was killed: record the tool and the store
+   * (never the path or the call) and end the run. No candidate is judged.
+   */
+  private async endForRecordsAccess(
+    toolName: string,
+    store: RunnerStore,
+    w: WorkerCtx,
+  ): Promise<void> {
+    await this.appendLogEvent(
+      {
+        type: "records_access",
+        tool: toolName,
+        store,
+        iteration: this.currentIteration,
+      },
+      w,
+    );
+    await this.endRun("records_access");
   }
 
   /**
@@ -1818,7 +1875,12 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
     fullResult: string,
     w: WorkerCtx = this.firstWorker(),
   ): string {
-    const parsed = parseStreamLine(line, w.lastToolCall, this.holdoutNeedles);
+    const parsed = parseStreamLine(
+      line,
+      w.lastToolCall,
+      this.holdoutNeedles,
+      this.storeNeedles,
+    );
     w.lastToolCall = parsed.lastToolCall;
     for (const output of parsed.outputs) {
       this.config.onOutput?.(w.tagged ? { ...output, worker: w.id } : output);
@@ -1829,9 +1891,11 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
     if (parsed.result && isUsageLimit(parsed.result)) {
       w.usageLimit = parsed.result;
     }
-    if (parsed.holdoutAccess && !this.holdoutAccess) {
-      this.holdoutAccess = { ...parsed.holdoutAccess, worker: w };
-      // One worker named the holdout: the run ends, so neither session may go on
+    // The holdout wins when one call names both
+    const access = parsed.holdoutAccess ?? parsed.recordsAccess;
+    if (access && !this.holdoutAccess) {
+      this.holdoutAccess = { ...access, worker: w };
+      // One worker named the holdout or a store: the run ends, so neither session may go on
       this.killAllAgents();
     }
     if (parsed.costUsd !== undefined) {

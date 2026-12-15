@@ -169,6 +169,7 @@ describe("schema coverage", () => {
     "tag_failed",
     "overfitting",
     "holdout_access",
+    "records_access",
     "run_complete",
     "completion_rejected",
     "completion_blocked",

@@ -4,15 +4,18 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { redactSecrets } from "./eval-command.ts";
 import { redactionTargets } from "./holdout.ts";
 import {
   findHoldoutToolUse,
+  findStoreToolUse,
   holdoutNeedles,
   loadHoldoutNeedles,
+  loadStoreNeedles,
+  RUNNER_STORES,
 } from "./holdout-guard.ts";
 import {
   __testing,
@@ -571,4 +574,269 @@ describe("redaction of the parent directory", () => {
   test("the filesystem root is never a target", () => {
     expect(redactionTargets("/holdout.csv")).toEqual(["/holdout.csv"]);
   });
+});
+
+describe("the runner's stores (records, locks, runs)", () => {
+  const HOME = "/home/agent";
+  const CONFIG = `${HOME}/.config/ml-ralph`;
+  const env = { XDG_CONFIG_HOME: `${HOME}/.config` };
+  const bash = (command: string) =>
+    JSON.parse(assistantLine(toolUse("Bash", { command })));
+  const flagged = async (command: string) =>
+    findStoreToolUse(bash(command), await loadStoreNeedles(env), HOME);
+
+  test("the config dir is $XDG_CONFIG_HOME/ml-ralph when set", async () => {
+    const stores = await loadStoreNeedles({ XDG_CONFIG_HOME: "/xdg" });
+    expect(stores.map((s) => s.store)).toEqual([...RUNNER_STORES]);
+    for (const { store, needles } of stores) {
+      expect(needles).toContain(`/xdg/ml-ralph/${store}`);
+      expect(
+        needles.some((n) => n.startsWith(join(homedir(), ".config"))),
+      ).toBe(false);
+    }
+  });
+
+  test("the config dir is ~/.config/ml-ralph without XDG_CONFIG_HOME (or with a relative one)", async () => {
+    for (const env of [{}, { XDG_CONFIG_HOME: "relative/dir" }]) {
+      const stores = await loadStoreNeedles(env);
+      for (const { store, needles } of stores) {
+        expect(needles).toContain(join(homedir(), ".config/ml-ralph", store));
+      }
+    }
+  });
+
+  const forms = [
+    ["absolute", (p: string) => `${CONFIG}/${p}`],
+    ["~/", (p: string) => `~/.config/ml-ralph/${p}`],
+    ["$HOME", (p: string) => `$HOME/.config/ml-ralph/${p}`],
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the literal shell spelling ${HOME} is the input under test
+    ["${HOME}", (p: string) => `\${HOME}/.config/ml-ralph/${p}`],
+  ] as const;
+
+  for (const store of RUNNER_STORES) {
+    for (const [form, spell] of forms) {
+      test(`${store}: the ${form} form of the directory and of a path below it is flagged`, async () => {
+        expect(await flagged(`ls ${spell(store)}`)).toEqual({
+          toolName: "Bash",
+          store,
+        });
+        expect(await flagged(`cat ${spell(`${store}/abc/x.json`)}`)).toEqual({
+          toolName: "Bash",
+          store,
+        });
+      });
+    }
+
+    test(`${store}: the realpath form is flagged when the config dir is a symlink`, async () => {
+      const real = await realpath(
+        await mkdtemp(join(tmpdir(), "ml-ralph-store-real-")),
+      );
+      const link = join(tmpdir(), `ml-ralph-store-link-${Date.now()}-${store}`);
+      await symlink(real, link);
+      try {
+        const stores = await loadStoreNeedles({ XDG_CONFIG_HOME: link });
+        for (const base of [link, real]) {
+          const event = JSON.parse(
+            assistantLine(
+              toolUse("Read", {
+                file_path: join(base, "ml-ralph", store, "abc/state.json"),
+              }),
+            ),
+          );
+          expect(findStoreToolUse(event, stores, HOME)).toEqual({
+            toolName: "Read",
+            store,
+          });
+        }
+      } finally {
+        await rm(link, { force: true });
+        await rm(real, { recursive: true, force: true });
+      }
+    });
+  }
+
+  test("a store that is itself a symlink is flagged by its target", async () => {
+    const config = await realpath(
+      await mkdtemp(join(tmpdir(), "ml-ralph-store-cfg-")),
+    );
+    const target = await realpath(
+      await mkdtemp(join(tmpdir(), "ml-ralph-store-target-")),
+    );
+    try {
+      await mkdir(join(config, "ml-ralph"), { recursive: true });
+      await symlink(target, join(config, "ml-ralph", "records"));
+      const stores = await loadStoreNeedles({ XDG_CONFIG_HOME: config });
+      const event = JSON.parse(
+        assistantLine(toolUse("Bash", { command: `ls ${target}/abc` })),
+      );
+      expect(findStoreToolUse(event, stores, HOME)).toEqual({
+        toolName: "Bash",
+        store: "records",
+      });
+    } finally {
+      await rm(config, { recursive: true, force: true });
+      await rm(target, { recursive: true, force: true });
+    }
+  });
+
+  test("a sibling sharing a prefix is not flagged", async () => {
+    for (const store of RUNNER_STORES) {
+      expect(await flagged(`ls ~/.config/ml-ralph/${store}-old`)).toBeNull();
+      expect(await flagged(`cat ${CONFIG}/${store}.bak/x`)).toBeNull();
+      expect(await flagged(`ls ${CONFIG}/${store}_2`)).toBeNull();
+    }
+  });
+
+  test("the word records (or locks, runs) elsewhere is not flagged", async () => {
+    for (const command of [
+      "grep records .ml-ralph/log.jsonl",
+      "ls records/ locks/ runs/",
+      "cat .ml-ralph/runs/active.json",
+      `cat ${HOME}/project/records/x.json`,
+      "echo 'the records store holds the incumbent'",
+    ]) {
+      expect(await flagged(command)).toBeNull();
+    }
+  });
+
+  test.each([
+    "bunx @pentoai/ml-ralph@0.4.5 eval cand.txt",
+    'bunx @pentoai/ml-ralph@0.4.5 log learning \'{"insight":"x"}\'',
+    "bunx @pentoai/ml-ralph@0.4.5 job start -- python train.py",
+    "bunx @pentoai/ml-ralph@0.4.5 tune --trials 20 space.json",
+  ])("an ml-ralph subcommand is not flagged: %s", async (command) => {
+    expect(await flagged(command)).toBeNull();
+  });
+
+  test("only tool_use input is checked: a tool_result or text quoting a records path is not flagged", async () => {
+    const stores = await loadStoreNeedles(env);
+    const path = `${CONFIG}/records/abc/incumbent.json`;
+    const resultLine = JSON.stringify({
+      type: "user",
+      message: {
+        content: [{ type: "tool_result", tool_use_id: "t", content: path }],
+      },
+    });
+    expect(
+      parseStreamLine(resultLine, null, [], stores).recordsAccess,
+    ).toBeUndefined();
+    expect(
+      parseStreamLine(
+        assistantLine({ type: "text", text: `not reading ${path}` }),
+        null,
+        [],
+        stores,
+      ).recordsAccess,
+    ).toBeUndefined();
+  });
+
+  test("parseStreamLine flags a store with the tool name and the store, and the holdout flag stays separate", async () => {
+    const stores = await loadStoreNeedles({ XDG_CONFIG_HOME: "/xdg" });
+    const line = assistantLine(
+      toolUse("Read", { file_path: "/xdg/ml-ralph/locks/abc.json" }),
+    );
+    const parsed = parseStreamLine(line, null, needles, stores);
+    expect(parsed.recordsAccess).toEqual({ toolName: "Read", store: "locks" });
+    expect(parsed.holdoutAccess).toBeUndefined();
+    expect(parseStreamLine(line, null, needles).recordsAccess).toBeUndefined();
+  });
+});
+
+describe("the runner and the stores", () => {
+  let dir: string;
+  let configHome: string;
+  let stubDir: string;
+  const saved = { xdg: process.env.XDG_CONFIG_HOME, path: process.env.PATH };
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "ml-ralph-store-guard-"));
+    configHome = await mkdtemp(join(tmpdir(), "ml-ralph-store-guard-config-"));
+    stubDir = await mkdtemp(join(tmpdir(), "ml-ralph-store-guard-stub-"));
+    await Bun.write(join(dir, ".ml-ralph/RALPH.md"), "# instructions");
+    process.env.XDG_CONFIG_HOME = configHome;
+  });
+
+  afterEach(async () => {
+    for (const [key, value] of [
+      ["XDG_CONFIG_HOME", saved.xdg],
+      ["PATH", saved.path],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await Promise.all(
+      [dir, configHome, stubDir].map((d) =>
+        rm(d, { recursive: true, force: true }),
+      ),
+    );
+  });
+
+  const stub = async (lines: string[]) => {
+    await Bun.write(join(stubDir, "lines"), `${lines.join("\n")}\n`);
+    await Bun.write(
+      join(stubDir, "claude"),
+      `#!/bin/sh
+d="$(dirname "$0")"
+sh -c 'exec sleep 60' &
+echo $! > "$d/child.pid.tmp" && mv "$d/child.pid.tmp" "$d/child.pid"
+cat "$d/lines"
+exec sleep 60
+`,
+    );
+    await chmod(join(stubDir, "claude"), 0o755);
+    process.env.PATH = `${stubDir}:${saved.path}`;
+  };
+
+  const isDead = async (pid: number) => {
+    for (let i = 0; i < 120; i++) {
+      const stat = (await Bun.$`ps -o stat= -p ${pid}`.nothrow().text()).trim();
+      if (stat === "" || stat.startsWith("Z")) return true;
+      await Bun.sleep(25);
+    }
+    return false;
+  };
+
+  test.each([...RUNNER_STORES])(
+    "a tool call naming %s kills the claude process group and ends the run with records_access (no holdout configured)",
+    async (store) => {
+      const secret = join(configHome, "ml-ralph", store, "0123456789abcdef");
+      await stub([
+        assistantLine(toolUse("Bash", { command: `ls ${secret}` })),
+        JSON.stringify({ type: "result", result: "<iteration_complete>" }),
+      ]);
+      const completions: RunCompleteReason[] = [];
+      const errors: string[] = [];
+      const ends: number[] = [];
+      const runner = new RalphRunner({
+        projectPath: dir,
+        maxIterations: 3,
+        onComplete: (r) => completions.push(r),
+        onError: (e) => errors.push(e.message),
+        onIterationEnd: (i) => ends.push(i),
+      });
+      const started = Date.now();
+      await runner.start();
+
+      expect(errors).toEqual([]);
+      expect(completions).toEqual(["records_access"]);
+      expect(ends).toEqual([]);
+      expect(Date.now() - started).toBeLessThan(20_000);
+      const child = Number(
+        (await Bun.file(join(stubDir, "child.pid")).text()).trim(),
+      );
+      expect(await isDead(child)).toBe(true);
+
+      const text = await Bun.file(join(dir, ".ml-ralph/log.jsonl")).text();
+      const events = text
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as Record<string, unknown>);
+      const access = events.filter((e) => e.type === "records_access");
+      expect(access).toHaveLength(1);
+      expect(access[0]).toMatchObject({ tool: "Bash", store, iteration: 1 });
+      expect(events.some((e) => e.type === "holdout_access")).toBe(false);
+      expect(text).not.toContain(configHome);
+      expect(text).not.toContain("0123456789abcdef");
+    },
+  );
 });

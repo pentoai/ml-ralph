@@ -30,6 +30,7 @@ export type RunEndReason =
   | "idle"
   | "contract_changed"
   | "holdout_access"
+  | "records_access"
   | "budget_exhausted"
   | "user_stopped"
   | "error";

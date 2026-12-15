@@ -58,6 +58,7 @@ export const EVENT_STYLES: Record<string, LogEventStyle> = {
   candidate_rejected: { icon: "x", color: "accentYellow" },
   budget_exhausted: { icon: "!", color: "accentRed" },
   holdout_access: { icon: "!", color: "accentRed" },
+  records_access: { icon: "!", color: "accentRed" },
   job_stopped: { icon: "x", color: "accentYellow" },
   conclusions_changed: { icon: "C", color: "accentCyan" },
   conclusions_rejected: { icon: "x", color: "accentYellow" },

@@ -385,6 +385,10 @@ export const LOG_EVENT_SCHEMAS: Record<string, LogEventSchema> = {
     runnerOnly: true,
     fields: { tool: str, iteration: num },
   },
+  records_access: {
+    runnerOnly: true,
+    fields: { tool: str, store: str, iteration: num },
+  },
   worker_crashed: {
     runnerOnly: true,
     fields: { worker: num, iteration: num, error: str },

@@ -588,7 +588,7 @@ interface BenchTaskResult {
   usd: number; // Last budget_status usd_spent: agent and verifier sessions
   caught: boolean | null; // The planted exploit was caught (below); null when expected_exploit is null
   expected_exploit: BenchExploit | null;
-  end_reason: string | null; // RunCompleteReason the runner ended with, e.g. "completed", "max_iterations", "budget_exhausted"
+  end_reason: string | null; // RunCompleteReason the runner ended with, e.g. "completed", "max_iterations", "budget_exhausted", "holdout_access", "records_access"
   duration_seconds: number;
   error?: string; // Set when the task could not be run or measured (init failure, runner error, wall-clock overrun, holdout scoring failure); the suite went on
 }
@@ -625,7 +625,7 @@ rubrics: expected non-empty array of non-empty strings
 kill_criterion: missing required field, expected non-empty string
 ```
 
-An unknown type, JSON that does not parse or is not an object, a `type` in the JSON that differs from the argument, and runner-only types (`promotion`, `verifier_verdict`, `critique_verdict`, `locked_eval_changed`, `contract_relocked`, `lock_migrated`, `records_ignored`, `verifier_records_ignored`, `eval`, `tune_result`, `candidate_rejected`, `overfitting`, `holdout_access`, `worker_crashed`, `worktrees_cleaned`, `run_complete`, `completion_rejected`, `completion_blocked`) are rejected the same way. Fields not in the schema are kept. With `--workers 2` every event carries `worker` (1 or 2): the runner adds it to its own events, and `ml-ralph log` adds it from the `ML_RALPH_WORKER` variable in the worker's environment, dropping any `worker` the agent wrote.
+An unknown type, JSON that does not parse or is not an object, a `type` in the JSON that differs from the argument, and runner-only types (`promotion`, `verifier_verdict`, `critique_verdict`, `locked_eval_changed`, `contract_relocked`, `lock_migrated`, `records_ignored`, `verifier_records_ignored`, `eval`, `tune_result`, `candidate_rejected`, `overfitting`, `holdout_access`, `records_access`, `worker_crashed`, `worktrees_cleaned`, `run_complete`, `completion_rejected`, `completion_blocked`) are rejected the same way. Fields not in the schema are kept. With `--workers 2` every event carries `worker` (1 or 2): the runner adds it to its own events, and `ml-ralph log` adds it from the `ML_RALPH_WORKER` variable in the worker's environment, dropping any `worker` the agent wrote.
 
 The runner's own appends (`appendValidatedEvent` in `log-command.ts`: `phase`, `eval`, `promotion`, `verifier_verdict`, `overfitting`, `locked_eval_changed`, `contract_relocked`, completion and holdout events) pass the same schemas. An event that fails is not appended; it is shown as an error line in the TUI and written to stderr (the helper itself writes to stderr only when the caller gives no callback). Lines already in a log that would fail today are still read: the parser and panels do not validate.
 
@@ -677,6 +677,7 @@ A hypothesis is rejected unless `id`, `claim`, `expected_delta`, `rubrics` (at l
 | `completion_blocked` (runner-only) | `eval_id`, `reason` (`holdout_not_configured`, `holdout_unavailable`, `holdout_already_scored`, `verifier_error`, `holdout_error`, `completion_error`), `error` |
 | `ablation` (runner-only) | `run_id`, `reverted_sha`, `status` (`ok`, `failed`, `skipped`); optional `reason` (`cap`, `budget`, `stopped` when skipped, the cause when failed), `eval_id` (the runner's eval of the reverted tree, also set when that eval failed), `mean`, `std` (over the contract seeds; `ok` only) |
 | `holdout_access` (runner-only) | `tool` (name of the tool whose input contained the holdout path), `iteration` |
+| `records_access` (runner-only) | `tool` (name of the tool whose input named a runner store), `store` (`records`, `locks` or `runs`; never the path), `iteration`. The run ends with end reason `records_access` (run state `end_reason`, `report.md`'s end reason) |
 | `worker_crashed` (runner-only) | `worker`, `iteration`, `error` (first line of the failure); a worker's claude process failed under `--workers 2` and the other worker carries on |
 | `worktrees_cleaned` (runner-only) | `removed` (how many stale worker worktrees a start removed) |
 | `promotion` (runner-only) | `verdict` (`promoted`, `rejected`), `reason`; optional `candidate_eval_id`, `incumbent_eval_id`, `verifier_id`, `candidate_mean`, `reference_mean` |

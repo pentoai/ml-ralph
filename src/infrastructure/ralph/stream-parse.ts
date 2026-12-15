@@ -3,7 +3,13 @@
  * events the runner and the UI show. Pure: no process or file access.
  */
 
-import { findHoldoutToolUse, type HoldoutNeedles } from "./holdout-guard.ts";
+import {
+  findHoldoutToolUse,
+  findStoreToolUse,
+  type HoldoutNeedles,
+  type RunnerStore,
+  type StoreNeedles,
+} from "./holdout-guard.ts";
 
 export interface StreamEvent {
   type: "text" | "tool_call" | "tool_result" | "error" | "iteration_marker";
@@ -165,6 +171,8 @@ interface ParsedStreamLine {
   result?: string;
   /** Set when a tool_use input contains a holdout needle; the tool's name only */
   holdoutAccess?: { toolName: string };
+  /** Set when a tool_use input names one of the runner's stores; the tool's name and the store only */
+  recordsAccess?: { toolName: string; store: RunnerStore };
   /** total_cost_usd of a "result" event, when it is a finite non-negative number */
   costUsd?: number;
 }
@@ -173,12 +181,14 @@ interface ParsedStreamLine {
  * Parse one raw stdout line from `claude --output-format stream-json`.
  * Blank lines yield no output; non-JSON lines are surfaced as text. With
  * holdout `needles`, a tool_use whose input contains one is flagged in
- * `holdoutAccess`, whatever else the line parses to.
+ * `holdoutAccess`, whatever else the line parses to; with `stores`, one that
+ * names a runner store is flagged in `recordsAccess`.
  */
 export function parseStreamLine(
   line: string,
   lastToolCall: ToolCallRef | null,
   needles: HoldoutNeedles = [],
+  stores: readonly StoreNeedles[] = [],
 ): ParsedStreamLine {
   if (!line.trim()) return { outputs: [], lastToolCall };
 
@@ -195,7 +205,11 @@ export function parseStreamLine(
 
   const record = event as Record<string, unknown>;
   const access = findHoldoutToolUse(record, needles);
-  const flag = access ? { holdoutAccess: access } : {};
+  const storeAccess = findStoreToolUse(record, stores);
+  const flag = {
+    ...(access ? { holdoutAccess: access } : {}),
+    ...(storeAccess ? { recordsAccess: storeAccess } : {}),
+  };
   let parsed: ReturnType<typeof parseStreamEvent>;
   try {
     parsed = parseStreamEvent(record, lastToolCall);

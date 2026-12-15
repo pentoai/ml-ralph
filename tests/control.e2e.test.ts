@@ -55,6 +55,10 @@ fi
 I="$ML_RALPH_ITERATION"
 printf '%s' "$4" > "$STUB_DIR/prompt-$I"
 if [ -n "$STUB_SLEEP" ]; then sleep "$STUB_SLEEP"; fi
+if [ -n "$STUB_RECORDS" ]; then
+  printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"%s"}}]}}\n' "$XDG_CONFIG_HOME/ml-ralph/$STUB_RECORDS/0123456789abcdef/incumbent.json"
+  exec sleep 60
+fi
 if [ "$STUB_TAMPER" = "$I" ]; then echo "# easier" >> .ml-ralph/eval/evaluate.py; fi
 RESULT="<iteration_complete>"
 SCORE=$(echo "$STUB_SCORES" | cut -d, -f"$I")
@@ -198,6 +202,46 @@ afterEach(async () => {
 });
 
 describe("operating a run from the CLI", () => {
+  test("a tool call naming the runner's records ends the run with records_access, and a new start runs", async () => {
+    await setUp();
+    expect((await cli(["approve"])).code).toBe(0);
+    const started = await cli(["start", "--max-iterations", "3"], {
+      STUB_RECORDS: "records",
+    });
+    expect(started.code).toBe(0);
+
+    const ended = await waitEnded();
+    expect(ended.run.end_reason).toBe("records_access");
+    expect(ended.run.iteration).toBe(1);
+    expect(ended.next_step).toContain("records, locks or runs store");
+    expect((await cli(["status"])).stdout).toContain("ended: records_access");
+    expect((await cli(["report"])).stdout).toContain(
+      "End reason: records_access",
+    );
+
+    const log = await readFile(join(dir, ".ml-ralph/log.jsonl"), "utf8");
+    const access = log
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((e) => e.type === "records_access");
+    expect(access).toHaveLength(1);
+    expect(access[0]).toMatchObject({
+      tool: "Read",
+      store: "records",
+      iteration: 1,
+    });
+    expect(log).not.toContain(configHome);
+    expect(log).not.toContain("0123456789abcdef");
+
+    // The next start is not refused and runs to its limit
+    const again = await cli(["start", "--max-iterations", "1"]);
+    expect(again.stderr).toBe("");
+    expect(again.code).toBe(0);
+    const second = await waitEnded();
+    expect(second.run.end_reason).toBe("max_iterations");
+  }, 120_000);
+
   test("status walks the setup checklist; start refuses until the project is ready", async () => {
     let s = await status();
     expect(s.run.state).toBe("idle");
