@@ -57,7 +57,8 @@ Tool inputs are typed (zod schemas published as JSON Schema), and read-only tool
 
 - [Bun](https://bun.sh/) v1.0+
 - git, and Python for your `evaluate.py`
-- [Claude Code](https://docs.anthropic.com/en/docs/claude-code) CLI, installed and authenticated (it is the research agent)
+- [Claude Code](https://docs.anthropic.com/en/docs/claude-code) CLI, installed and authenticated (it is the research agent, and the verifier even when Codex does the research)
+- Optionally the [Codex](https://github.com/openai/codex) CLI, signed in, for `--agent codex`
 
 ## How it is put together
 
@@ -106,6 +107,20 @@ The agent may change the file only with a `conclusions_changed` event whose reas
 ## Two workers
 
 `ml-ralph start --workers 2` runs two iteration loops at once, each with its own `claude` process in its own git worktree (`.ml-ralph/worktrees/worker-1` and `worker-2`, removed when the run ends). The default is 1; more than 2 is refused, and the project must be a git repository with at least one commit. The workers share the run budget (USD, GPU-hours and minutes are one total; `max_experiments_per_iteration` applies to each worker) and `log.jsonl`, where every event carries `worker`. They start once the eval is locked and wait for each other at the end of every iteration, where the runner merges their `conclusions.md` files by concatenation under `[worker 1]` / `[worker 2]` tags; both read the merge next. The runner then judges their candidates one at a time, so the second must beat the new best by the seed-noise margin, and `ralph/best` stays one tag. If one worker's `claude` crashes, a `worker_crashed` event is logged and the other worker carries on. A new run's worker branches start from the incumbent (`ralph/best`), and so does a one-worker run's project checkout. When the Claude account hits its usage limit, the run waits until the reset and repeats the iteration; it does not crash, and `ml-ralph status` shows when it carries on. A run that crashed leaves its worktrees behind; the next start removes them.
+
+## Running on Codex
+
+`ml-ralph start --agent codex` runs each iteration as `codex exec --json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check <prompt>` in the project (or the worker's worktree), with the same prompt claude gets. Codex reads the same RALPH.md (and `AGENTS.md`, which `init` writes). The default stays `claude`; any other value is refused with the two choices. The agent is recorded in the run's state, shown by `ml-ralph status` and in report.md, and `ml-ralph continue` reuses it. MCP: the `start` tool takes `agent: "claude" | "codex"`.
+
+Codex runs in its no-approval, no-sandbox mode, the counterpart of claude's `--dangerously-skip-permissions`. `--full-auto` is not used: its workspace sandbox blocks the network that training and W&B need, and the writes `ml-ralph eval` makes to the runner's records store outside the project. The runner turns Codex's JSON events into the same events it gets from claude: commands become `Bash` tool calls, file changes `Edit`, MCP calls `mcp__<server>__<tool>`, agent messages text, and errors errors. So `<iteration_complete>`, `<candidate_complete eval_id=...>` and the holdout guard work as with claude. Event types it does not know (reasoning, todo lists, future additions) are skipped.
+
+Limits:
+
+- **Cost.** Codex reports no USD cost, so a start with `max_usd` in `.ml-ralph/config.json` is refused. `max_wall_clock_minutes`, `max_gpu_hours` and `max_experiments_per_iteration` still apply. Iterations count as $0 and each logs a `budget_warning` that says so. The verifier and the critique are claude sessions, so their cost is still counted.
+- **Docker.** The sandbox image has only the claude CLI, so `--agent codex --sandbox docker` (or `"sandbox": "docker"` in config.json) is refused. Codex runs on the host only, where the holdout guard detects access but does not prevent it.
+- **claude-only features.** `--teams` (agent teams) and Claude usage-limit waits do not apply. The verifier, the critique and PRD drafting stay on claude.
+- **Not from the TUI.** The TUI has no `--agent` option, so a run started from it (`s`) always uses claude. Start a Codex run with `ml-ralph start --agent codex` or the MCP `start` tool; the TUI can still watch it, and `ml-ralph continue` keeps its agent.
+- **Start-up checks.** The start is refused, naming the cause, when `codex` is not on PATH or `codex login status` fails (sign in with `codex login`, or export `CODEX_API_KEY`). A codex whose turn fails with a 401 or "not logged in" mid-run ends the run with "codex is not authenticated"; any other crash is reported with codex's own error, never a reconnect notice from earlier in the session.
 
 ## Commit before every eval
 

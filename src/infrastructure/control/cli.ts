@@ -6,6 +6,7 @@
  */
 
 import { resolve } from "node:path";
+import { DEFAULT_AGENT, parseAgent } from "../ralph/agent.ts";
 import { formatBudget } from "../ralph/budget.ts";
 import { findProjectDir } from "../ralph/log-command.ts";
 import { type CliResult, fail, json, ok } from "./cli-result.ts";
@@ -106,12 +107,13 @@ const mark = { ok: "✓", missing: "✗", warning: "!" } as const;
 function renderStatus(s: StatusReport): string {
   const r = s.run;
   const budget = formatBudget(s.budget);
+  const agent = `agent ${r.agent ?? DEFAULT_AGENT}`;
   const run =
     r.state === "idle"
       ? "idle (no run started yet)"
       : r.state === "ended"
-        ? `ended: ${r.end_reason ?? "unknown"} after iteration ${r.iteration}/${r.max_iterations ?? "?"}${r.error ? ` — ${r.error}` : ""}`
-        : `${r.state} — iteration ${r.iteration}/${r.max_iterations ?? "?"} (pid ${r.pid}${r.workers && r.workers > 1 ? `, ${r.workers} workers` : ""})`;
+        ? `ended: ${r.end_reason ?? "unknown"} after iteration ${r.iteration}/${r.max_iterations ?? "?"} (${agent})${r.error ? ` — ${r.error}` : ""}`
+        : `${r.state} — iteration ${r.iteration}/${r.max_iterations ?? "?"} (pid ${r.pid}, ${agent}${r.workers && r.workers > 1 ? `, ${r.workers} workers` : ""})`;
   const lines = [
     `Project  ${s.project_path}`,
     `Run      ${run}`,
@@ -201,9 +203,9 @@ function renderOutputLine(line: OutputLine): string {
 
 const HELP: Record<string, string> = {
   start:
-    "Usage: ml-ralph start [--max-iterations N] [--workers 1|2] [--sandbox docker|none] [--project <path>]",
+    "Usage: ml-ralph start [--max-iterations N] [--workers 1|2] [--sandbox docker|none] [--agent claude|codex] [--project <path>]\n\n--agent codex runs `codex exec --json` each iteration instead of claude (default). It reports no cost, so a max_usd cap is refused, and it does not run in the Docker sandbox.",
   continue:
-    "Usage: ml-ralph continue [--max-iterations N] [--project <path>]\n\nStarts the last run again with its workers and sandbox and the iterations it had left (or N).",
+    "Usage: ml-ralph continue [--max-iterations N] [--project <path>]\n\nStarts the last run again with its workers, sandbox and agent and the iterations it had left (or N).",
   hint: 'Usage: ml-ralph hint "<text>"',
   holdout:
     "Usage: ml-ralph holdout set <absolute path outside the project>\n       ml-ralph holdout status",
@@ -253,7 +255,7 @@ async function continueCommand(
   if (asJson) return json(run);
   const workers = `${run.workers} worker${run.workers > 1 ? "s" : ""}`;
   return ok(
-    `Run continued in the background (pid ${run.pid}, up to ${run.max_iterations} iterations, ${workers}). The last run ended: ${previous.end_reason ?? "unknown"} after iteration ${previous.iteration}/${previous.max_iterations}.\nWatch it with \`ml-ralph status\` or \`ml-ralph logs --follow\`.`,
+    `Run continued in the background (pid ${run.pid}, up to ${run.max_iterations} iterations, ${workers}, agent ${run.agent ?? DEFAULT_AGENT}). The last run ended: ${previous.end_reason ?? "unknown"} after iteration ${previous.iteration}/${previous.max_iterations}.\nWatch it with \`ml-ralph status\` or \`ml-ralph logs --follow\`.`,
   );
 }
 
@@ -267,6 +269,7 @@ export async function runControlCommand(
     "--max-iterations",
     "--workers",
     "--sandbox",
+    "--agent",
     "-n",
     "--type",
     "--out",
@@ -312,16 +315,19 @@ export async function runControlCommand(
       if (sandbox !== undefined && sandbox !== "docker" && sandbox !== "none") {
         return fail('--sandbox must be "docker" or "none"');
       }
+      const agent = parseAgent(flags.get("--agent"));
+      if (!agent.ok) return fail(agent.error);
       const result = await startRun(project, {
         maxIterations,
         workers,
+        agent: agent.agent,
         ...(sandbox ? { sandbox } : {}),
       });
       if (!result.ok) return fail(result.error);
       return asJson
         ? json(result.run)
         : ok(
-            `Run started in the background (pid ${result.run.pid}, up to ${result.run.max_iterations} iterations).\nWatch it with \`ml-ralph status\`, \`ml-ralph results\`, \`ml-ralph logs --follow\` or \`ml-ralph tui\`.`,
+            `Run started in the background (pid ${result.run.pid}, up to ${result.run.max_iterations} iterations, agent ${agent.agent}).\nWatch it with \`ml-ralph status\`, \`ml-ralph results\`, \`ml-ralph logs --follow\` or \`ml-ralph tui\`.`,
           );
     }
 

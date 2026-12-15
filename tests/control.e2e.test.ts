@@ -335,7 +335,9 @@ describe("operating a run from the CLI", () => {
     // continue starts the stopped run again with its settings; the hint reaches its first prompt
     const continued = await cli(["continue", "--max-iterations", "1"]);
     expect(continued.code).toBe(0);
-    expect(continued.stdout).toContain("up to 1 iterations, 1 worker)");
+    expect(continued.stdout).toContain(
+      "up to 1 iterations, 1 worker, agent claude)",
+    );
     expect(continued.stdout).toContain("The last run ended: user_stopped");
     await waitFor("the queued hint to reach the first prompt", async () =>
       (

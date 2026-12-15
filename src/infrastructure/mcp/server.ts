@@ -149,6 +149,12 @@ export const TOOLS: ToolDef[] = [
         .describe(
           "docker: the research agent runs in a container that never mounts the holdout (needs ANTHROPIC_API_KEY). Default: the project's config, else the host.",
         ),
+      agent: z
+        .enum(["claude", "codex"])
+        .optional()
+        .describe(
+          "The agent each iteration runs (default claude). codex reports no cost (a max_usd cap is refused) and does not run in the Docker sandbox.",
+        ),
     },
     run: async (project, args) =>
       unwrap(
@@ -158,6 +164,7 @@ export const TOOLS: ToolDef[] = [
             : {}),
           ...(args.workers !== undefined ? { workers: args.workers } : {}),
           ...(args.sandbox !== undefined ? { sandbox: args.sandbox } : {}),
+          ...(args.agent !== undefined ? { agent: args.agent } : {}),
         }),
       ),
   }),
@@ -165,7 +172,7 @@ export const TOOLS: ToolDef[] = [
     name: "continue",
     title: "Resume run",
     description:
-      "Start the last run again with its workers and sandbox and the iterations it had left, after a stop, a crash, an idle end or a raised budget cap. Refuses while a run is active. Ask the user before calling this: a run spends money.",
+      "Start the last run again with its workers, sandbox and agent and the iterations it had left, after a stop, a crash, an idle end or a raised budget cap. Refuses while a run is active. Ask the user before calling this: a run spends money.",
     input: {
       max_iterations: count(
         "Iteration limit (default: what the last run had left)",

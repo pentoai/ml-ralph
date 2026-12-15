@@ -10,6 +10,12 @@ import { mkdir, readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { TrainingJob } from "../../domain/types/index.ts";
 import {
+  type AgentKind,
+  checkAgentStart,
+  DEFAULT_AGENT,
+  parseAgent,
+} from "../ralph/agent.ts";
+import {
   type BudgetStatus,
   headerBudget,
   ITERATION_ENV,
@@ -96,6 +102,8 @@ export interface StartOptions {
   maxIterations?: number;
   workers?: number;
   sandbox?: "docker" | "none";
+  /** claude (default) or codex */
+  agent?: string;
   env?: Env;
   /** How long to watch the new run for an immediate failure */
   settleMs?: number;
@@ -117,6 +125,15 @@ export async function startRun(
   }
   const workers = parseWorkers(String(options.workers ?? 1));
   if (!workers.ok) return { ok: false, error: workers.error };
+  const agent = parseAgent(options.agent);
+  if (!agent.ok) return agent;
+  // Before the setup check: what the agent cannot run is refused whatever else is missing
+  const refused = await checkAgentStart(agent.agent, {
+    projectPath,
+    env,
+    ...(options.sandbox ? { sandbox: options.sandbox } : {}),
+  });
+  if (refused) return { ok: false, error: refused };
 
   const setup = await checkSetup(projectPath, { env });
   if (!setup.ready) {
@@ -152,6 +169,8 @@ export async function startRun(
         String(maxIterations),
         "--workers",
         String(workers.workers),
+        "--agent",
+        agent.agent,
         ...(options.sandbox ? ["--sandbox", options.sandbox] : []),
       ],
       {
@@ -292,6 +311,8 @@ interface RunView {
   iteration: number;
   max_iterations?: number;
   workers?: number;
+  /** The agent the run drives (claude for runs from before --agent) */
+  agent?: AgentKind;
   started_at?: string;
   ended_at?: string;
   end_reason?: RunState["end_reason"];
@@ -344,6 +365,7 @@ function viewRun(state: RunState | null): RunView {
     iteration: state.iteration,
     max_iterations: state.max_iterations,
     workers: state.workers,
+    agent: state.agent ?? DEFAULT_AGENT,
     started_at: state.started_at,
     ...(state.ended_at ? { ended_at: state.ended_at } : {}),
     ...(state.end_reason ? { end_reason: state.end_reason } : {}),
