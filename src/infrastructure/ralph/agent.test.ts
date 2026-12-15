@@ -27,19 +27,21 @@ let configHome: string;
 const saved = { path: process.env.PATH, xdg: process.env.XDG_CONFIG_HOME };
 
 /** A `codex` script: `login status` exits with `$STUB_LOGIN` (default 0); `exec` records its argv and cwd, then prints `lines` */
-async function stubCodex(lines: string[] = [], exitCode = 0) {
+async function stubCodex(lines: string[] = [], exitCode = 0, stderr = "") {
   await Bun.write(join(stubDir, "lines"), `${lines.join("\n")}\n`);
   await Bun.write(
     join(stubDir, "codex"),
     `#!/bin/sh
 d="$(dirname "$0")"
 if [ "$1" = "login" ]; then
+  if [ -n "$STUB_HANG" ]; then exec sleep 30; fi
   if [ "\${STUB_LOGIN:-0}" != "0" ]; then echo "Not logged in"; fi
   exit "\${STUB_LOGIN:-0}"
 fi
 printf '%s\\n' "$@" > "$d/args"
 pwd > "$d/cwd"
 cat "$d/lines"
+${stderr ? `echo '${stderr}' >&2` : ""}
 exit ${exitCode}
 `,
   );
@@ -112,6 +114,19 @@ describe("parseAgent and the agent command", () => {
     expect(
       agentFailure("codex", "unexpected status 401 Unauthorized: Missing"),
     ).toContain("codex is not authenticated (run `codex login`");
+    // A failure that only mentions an API key, or authentication in passing, is not called an auth failure
+    for (const other of [
+      "Invalid API key format in config.toml: expected a string",
+      "model gpt-x requires authentication scopes your plan lacks: 404 Not Found",
+      "stream disconnected before completion",
+    ]) {
+      expect(agentFailure("codex", other)).toBe(
+        `Codex process failed: ${other}`,
+      );
+    }
+    for (const auth of ["Error: Not logged in", "403? no: 401 Unauthorized"]) {
+      expect(agentFailure("codex", auth)).toContain("not authenticated");
+    }
     expect(noCostReason("codex")).toContain("codex reports no cost");
     expect(noCostReason("claude")).toContain("total_cost_usd");
   });
@@ -155,6 +170,17 @@ describe("checkAgentStart", () => {
         env: { ...env(), STUB_LOGIN: "1", CODEX_API_KEY: "k" },
       }),
     ).toBeNull();
+  });
+
+  test("a login check that hangs is named as such, not as a missing login", async () => {
+    await stubCodex();
+    const error = await checkAgentStart("codex", {
+      projectPath: dir,
+      env: { PATH: `${stubDir}:/usr/bin:/bin`, STUB_HANG: "1" },
+      loginTimeoutMs: 200,
+    });
+    expect(error).toContain("`codex login status` did not answer within 0.2 s");
+    expect(error).not.toContain("not signed in");
   });
 
   test("max_usd is refused because Codex reports no cost; other caps are fine", async () => {
@@ -319,5 +345,23 @@ describe("the runner with --agent codex", () => {
     );
     expect(errors.join("\n")).toContain("401 Unauthorized");
     expect(outputs.some((o) => o.type === "error")).toBe(true);
+  });
+
+  test("a transient error event earlier in the session is not reported as the cause of a crash", async () => {
+    await stubCodex(
+      [
+        JSON.stringify({
+          type: "error",
+          message: "Reconnecting... 1/5 (401 Unauthorized)",
+        }),
+      ],
+      1,
+      "thread panicked: out of disk space",
+    );
+    const { errors } = await run();
+    expect(errors.join("\n")).toContain(
+      "Codex process failed: thread panicked: out of disk space",
+    );
+    expect(errors.join("\n")).not.toContain("Reconnecting");
   });
 });

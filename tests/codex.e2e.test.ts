@@ -243,4 +243,17 @@ describe("ml-ralph start --agent codex", () => {
     expect(await calls()).toEqual([]);
     expect((await status()).run.state).toBe("idle");
   });
+
+  test("the internal _run entry refuses an invalid --agent or --sandbox instead of falling back", async () => {
+    for (const flags of [
+      ["--agent", "gpt"],
+      ["--sandbox", "podman"],
+    ]) {
+      const r = await cli(["_run", dir, "--max-iterations", "1", ...flags]);
+      expect(r.code).toBe(1);
+      expect(r.stderr).toContain(flags[0] as string);
+    }
+    expect(await calls()).toEqual([]);
+    expect((await status()).run.state).toBe("idle");
+  });
 });

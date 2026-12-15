@@ -213,14 +213,23 @@ if (command === "_run") {
     "--agent",
   ]);
   const sandbox = flags.get("--sandbox");
+  if (sandbox !== undefined && sandbox !== "docker" && sandbox !== "none") {
+    console.error('--sandbox must be "docker" or "none"');
+    process.exit(1);
+  }
   const { parseAgent } = await import("./infrastructure/ralph/agent.ts");
   const agent = parseAgent(flags.get("--agent"));
+  if (!agent.ok) {
+    // `start` validates first; a direct caller with a bad value gets no claude run in its place
+    console.error(agent.error);
+    process.exit(1);
+  }
   const state = await runDaemon({
-    ...(agent.ok ? { agent: agent.agent } : {}),
+    agent: agent.agent,
     projectPath: positional[0] ?? process.cwd(),
     maxIterations: Number(flags.get("--max-iterations") ?? 10),
     workers: Number(flags.get("--workers") ?? 1),
-    ...(sandbox === "docker" || sandbox === "none" ? { sandbox } : {}),
+    ...(sandbox ? { sandbox } : {}),
   });
   process.exit(state.end_reason === "error" ? 1 : 0);
 }

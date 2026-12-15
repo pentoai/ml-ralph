@@ -1814,9 +1814,9 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
         );
         throw new UsageLimitError(resetAt, oneLine(limit));
       }
-      // codex states the cause (a 401) in its stream; its stderr holds only log lines
+      // A turn that failed states its cause in the stream (codex: a 401); its stderr holds only log lines
       const errorDetail =
-        w.lines.lastError ||
+        w.lines.fatalError ||
         stderrText.trim().slice(-500) ||
         `exit code ${exitCode}`;
       throw new Error(agentFailure(this.config.agent, errorDetail));

@@ -12,7 +12,8 @@
  *                                  mcp_tool_call     → mcp__<server>__<tool>
  *                                  web_search        → WebSearch
  *   item.completed agent_message   → assistant text, kept for the turn's result
- *   item.completed error, error, turn.failed → an error event
+ *   item.completed error, error, turn.failed → an error event (only
+ *                                  turn.failed is kept as the failure cause)
  *   turn.completed                 → a result event (no total_cost_usd: Codex reports none)
  *
  * Unknown event and item types (reasoning, todo_list, thread.started, ...)
@@ -25,14 +26,18 @@ type Rec = Record<string, unknown>;
 /** Rewrites one agent stdout line into the claude stream-json lines it stands for */
 export interface LineTranslator {
   translate(line: string): string[];
-  /** The last error the agent reported in its stream (Codex reports some only there) */
-  readonly lastError: string | null;
+  /**
+   * The error that ended the agent's turn, if its stream reported one
+   * (Codex states a 401 only there). Transient errors, such as Codex's
+   * reconnect notices, are shown but never kept here.
+   */
+  readonly fatalError: string | null;
 }
 
 /** claude's own output needs no rewriting */
 export const claudeLines = (): LineTranslator => ({
   translate: (line) => [line],
-  lastError: null,
+  fatalError: null,
 });
 
 const isRec = (v: unknown): v is Rec =>
@@ -92,7 +97,7 @@ function toolFailed(item: Rec): boolean {
 class CodexLines implements LineTranslator {
   private started = new Set<string>();
   private messages: string[] = [];
-  lastError: string | null = null;
+  fatalError: string | null = null;
 
   translate(line: string): string[] {
     if (!line.trim()) return [];
@@ -121,8 +126,13 @@ class CodexLines implements LineTranslator {
         this.messages = [];
         return [{ type: "result", result }];
       }
-      case "turn.failed":
-        return [this.error(isRec(event.error) ? event.error.message : "")];
+      case "turn.failed": {
+        const record = this.error(
+          isRec(event.error) ? event.error.message : "",
+        );
+        this.fatalError = record.message as string;
+        return [record];
+      }
       case "error":
         return [this.error(event.message)];
       default:
@@ -137,7 +147,6 @@ class CodexLines implements LineTranslator {
 
   private error(message: unknown): Rec {
     const text = str(message) || "codex reported an error";
-    this.lastError = text;
     return { type: "error", message: text };
   }
 

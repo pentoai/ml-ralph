@@ -34,7 +34,7 @@ function run(lines: string[], needles: HoldoutNeedles = []) {
       expect(parsed.costUsd).toBeUndefined();
     }
   }
-  return { outputs, result, access, lastError: codex.lastError };
+  return { outputs, result, access, fatalError: codex.fatalError };
 }
 
 describe("codexLines", () => {
@@ -134,8 +134,8 @@ describe("codexLines", () => {
     expect(outputs[4]?.toolInput).toEqual({ q: 1 });
   });
 
-  test("errors and a failed turn are error events, and the last one is kept", () => {
-    const { outputs, lastError } = run([
+  test("errors and a failed turn are error events; only the failed turn is kept as the cause", () => {
+    const { outputs, fatalError } = run([
       ev({ type: "error", message: "Reconnecting... 1/5" }),
       item("item.completed", { id: "e", type: "error", message: "fallback" }),
       ev({ type: "turn.failed", error: { message: "401 Unauthorized" } }),
@@ -145,7 +145,17 @@ describe("codexLines", () => {
       { type: "error", content: "fallback", isError: true },
       { type: "error", content: "401 Unauthorized", isError: true },
     ]);
-    expect(lastError).toBe("401 Unauthorized");
+    expect(fatalError).toBe("401 Unauthorized");
+  });
+
+  test("transient errors (reconnect notices, error items) are never kept as the cause", () => {
+    const { outputs, fatalError } = run([
+      ev({ type: "error", message: "Reconnecting... 1/5 (401 Unauthorized)" }),
+      item("item.completed", { id: "e", type: "error", message: "fallback" }),
+      ev({ type: "turn.completed" }),
+    ]);
+    expect(outputs.filter((o) => o.type === "error")).toHaveLength(2);
+    expect(fatalError).toBeNull();
   });
 
   test("unknown event and item types are skipped, not fatal", () => {
@@ -217,9 +227,34 @@ describe("codexLines", () => {
     expect(access).toEqual(["Bash", "Edit"]);
   });
 
+  test("a Codex tool call becomes the same assistant tool_use record claude prints, so any guard on tool calls (holdout, records) reads it unchanged", () => {
+    const [line] = codexLines().translate(
+      item("item.started", {
+        id: "c",
+        type: "command_execution",
+        command: "cat ~/.config/ml-ralph/records/x/incumbent.json",
+      }),
+    );
+    expect(JSON.parse(line as string)).toEqual({
+      type: "assistant",
+      message: {
+        content: [
+          {
+            type: "tool_use",
+            id: "c",
+            name: "Bash",
+            input: {
+              command: "cat ~/.config/ml-ralph/records/x/incumbent.json",
+            },
+          },
+        ],
+      },
+    });
+  });
+
   test("claudeLines passes claude's own lines through", () => {
     const lines = claudeLines();
     expect(lines.translate('{"type":"result"}')).toEqual(['{"type":"result"}']);
-    expect(lines.lastError).toBeNull();
+    expect(lines.fatalError).toBeNull();
   });
 });
