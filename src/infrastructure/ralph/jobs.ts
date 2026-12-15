@@ -5,7 +5,7 @@
 
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { createWriteStream, existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { constants as osConstants } from "node:os";
 import { dirname, join } from "node:path";
@@ -393,8 +393,12 @@ export async function runJobCommand(
         }
       : null;
   if (ledger) await writeGpuJob(projectDir, ledger);
+  // A detached job can outlive its project directory (removed by the user or a
+  // test); its late writes must not fail or recreate the directory then
+  const projectGone = () => !existsSync(join(projectDir, ".ml-ralph"));
   const heartbeat = ledger
     ? setInterval(() => {
+        if (projectGone()) return;
         ledger.last_seen = Date.now();
         void writeGpuJob(projectDir, ledger).catch(() => {
           // best effort: the next heartbeat writes the ledger again
@@ -419,6 +423,8 @@ export async function runJobCommand(
 
   const finish = async (code: number) => {
     if (heartbeat) clearInterval(heartbeat);
+    await new Promise<void>((resolve) => log.end(resolve));
+    if (projectGone()) return;
     if (ledger) {
       const endedAt = Date.now();
       await writeGpuJob(projectDir, {
@@ -429,14 +435,22 @@ export async function runJobCommand(
         // best effort: a stale ledger entry is pruned later
       });
     }
-    await new Promise<void>((resolve) => log.end(resolve));
-    if (options.detach) await writeFile(`${logPath}.exit`, `${code}\n`);
+    if (options.detach) {
+      await writeFile(`${logPath}.exit`, `${code}\n`).catch(() => {
+        // best effort: the logs directory went away while the job ran
+      });
+    }
     await removeActiveJob(projectDir, id);
   };
 
   if (options.detach) {
     // The runner (the TUI process) outlives the job, so it must not take SIGTERM/SIGINT for the job
-    void exit.then(finish);
+    void exit.then(finish).catch((error: unknown) => {
+      // best effort: nobody awaits a detached job's bookkeeping
+      process.stderr.write(
+        `ml-ralph job ${id}: could not record the exit: ${error instanceof Error ? error.message : String(error)}\n`,
+      );
+    });
     return {
       code: 0,
       stdout: `job_id: ${id}\nlog: ${logPath}\nexit code: ${logPath}.exit (written when the job ends)\nThe job keeps running after this command returns; follow it with: tail -f ${logPath}\n`,

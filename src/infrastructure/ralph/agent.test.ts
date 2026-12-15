@@ -222,7 +222,9 @@ describe("checkAgentStart", () => {
 });
 
 describe("the runner with --agent codex", () => {
-  const run = async () => {
+  const run = async (
+    extra: Partial<ConstructorParameters<typeof RalphRunner>[0]> = {},
+  ) => {
     process.env.PATH = `${stubDir}:${saved.path}`;
     const completions: RunCompleteReason[] = [];
     const errors: string[] = [];
@@ -232,6 +234,7 @@ describe("the runner with --agent codex", () => {
       projectPath: dir,
       maxIterations: 1,
       agent: "codex",
+      ...extra,
       onComplete: (r) => completions.push(r),
       onError: (e) => errors.push(e.message),
       onOutput: (e) => outputs.push(e),
@@ -363,5 +366,31 @@ describe("the runner with --agent codex", () => {
       "Codex process failed: thread panicked: out of disk space",
     );
     expect(errors.join("\n")).not.toContain("Reconnecting");
+  });
+
+  test("claude's usage-limit message in a codex run fails the run instead of waiting for a reset", async () => {
+    const limit = "You've hit your usage limit · resets 3pm (UTC)";
+    await stubCodex(
+      [
+        JSON.stringify({
+          type: "item.completed",
+          item: { id: "m", type: "agent_message", text: limit },
+        }),
+      ],
+      1,
+      limit,
+    );
+    const waits: (number | null)[] = [];
+    const { errors, outputs } = await run({
+      onUsageLimit: (resetAt) => waits.push(resetAt),
+      // a wait, if one started, would not end before the test timeout
+      usageLimitResetAt: () => Date.now() + 60 * 60_000,
+      usageLimitPollMs: 10,
+    });
+    expect(waits).toEqual([]);
+    expect(errors.join("\n")).toContain("Codex process failed");
+    expect(
+      outputs.some((o) => String(o.content).includes("waiting until")),
+    ).toBe(false);
   });
 });

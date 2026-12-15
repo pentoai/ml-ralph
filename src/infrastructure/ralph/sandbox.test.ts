@@ -5,6 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import {
   chmod,
   mkdir,
@@ -430,9 +431,28 @@ describe("request forwarding", () => {
       graceMs: 20,
       removeContainer: (name) => removed.push(name),
     });
-    await Bun.sleep(150);
+    // wait for the detached job's own bookkeeping before afterEach removes the dir
+    const exitFile = `${job.logPath}.exit`;
+    for (
+      let i = 0;
+      i < 100 && (removed.length === 0 || !(await Bun.file(exitFile).exists()));
+      i++
+    )
+      await Bun.sleep(50);
+    expect(await Bun.file(exitFile).exists()).toBe(true);
     expect(removed).toContain(job.container as string);
     expect(await readActiveJobs(dir)).toEqual([]);
+  });
+
+  test("a detached job that outlives its project directory ends quietly and does not recreate it", async () => {
+    const result = await forward({
+      argv: ["job", "start", "sleep 0.3"],
+      cwd: dir,
+    });
+    expect(result.code).toBe(0);
+    await rm(dir, { recursive: true, force: true });
+    await Bun.sleep(1000); // the job ends and its exit writer runs
+    expect(existsSync(dir)).toBe(false);
   });
 
   test("the holdout is scored in a container with the holdout and project read-only and no network", async () => {

@@ -1806,8 +1806,11 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
       } catch {
         // Ignore stderr read errors
       }
+      // Only claude's usage-limit message is known; a codex run that stops fails with its cause
       const limit =
-        w.usageLimit ?? (isUsageLimit(stderrText) ? stderrText : null);
+        this.config.agent !== "claude"
+          ? null
+          : (w.usageLimit ?? (isUsageLimit(stderrText) ? stderrText : null));
       if (limit) {
         const resetAt = (this.config.usageLimitResetAt ?? usageLimitResetAt)(
           limit,
@@ -1846,13 +1849,18 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
   ): string {
     const parsed = parseStreamLine(line, w.lastToolCall, this.holdoutNeedles);
     w.lastToolCall = parsed.lastToolCall;
+    const claude = this.config.agent === "claude";
     for (const output of parsed.outputs) {
       this.config.onOutput?.(w.tagged ? { ...output, worker: w.id } : output);
-      if (output.type === "text" && isUsageLimit(String(output.content))) {
+      if (
+        claude &&
+        output.type === "text" &&
+        isUsageLimit(String(output.content))
+      ) {
         w.usageLimit = String(output.content);
       }
     }
-    if (parsed.result && isUsageLimit(parsed.result)) {
+    if (claude && parsed.result && isUsageLimit(parsed.result)) {
       w.usageLimit = parsed.result;
     }
     if (parsed.holdoutAccess && !this.holdoutAccess) {
