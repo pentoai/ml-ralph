@@ -1,0 +1,39 @@
+name: bench-check
+
+# PRD R15: prompt or loop changes merge only with a bench diff. CI cannot run the bench
+# (it needs an authenticated claude), so the author commits the result and
+# scripts/check-bench.ts checks it; the logic and its tests live there. No paths filter:
+# the job always runs, and a PR that touches no watched file passes.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  bench-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The base commit must be present to list the changed files and read its baseline.
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - run: bun install --frozen-lockfile
+
+      # HEAD is the PR merged into the base, so its diff against the base tip is the PR's change.
+      - name: Check the committed bench result
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git diff --name-only "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed.txt"
+          bun scripts/check-bench.ts --base "$BASE_SHA" --files-from "$RUNNER_TEMP/changed.txt"
