@@ -295,8 +295,6 @@ export class RalphRunner {
   };
   private budgetStartedAt = 0;
   private budgetUsd = 0;
-  /** The runner's log appends, chained so they land in the order they were made */
-  private logQueue: Promise<unknown> = Promise.resolve();
   /** GPU-hours of this run's jobs as of the last ledger read */
   private budgetGpuHours = 0;
   /** Lines of the critique cost ledger already counted in budgetUsd */
@@ -1559,17 +1557,11 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
     event: Record<string, unknown>,
     w?: WorkerCtx,
   ): Promise<void> {
-    // Each append awaits a read before it writes, so two workers' appends
-    // could otherwise land out of order (a lower budget_status total last)
-    const append = this.logQueue.then(() =>
-      appendValidatedEvent(
-        this.config.projectPath,
-        { ...workerTag(w), ...event },
-        this.reportInvalidEvent,
-      ),
+    await appendValidatedEvent(
+      this.config.projectPath,
+      { ...workerTag(w), ...event },
+      this.reportInvalidEvent,
     );
-    this.logQueue = append.catch(() => undefined);
-    await append;
   }
 
   /** Show an invalid runner event as an error line in the TUI (it is already on stderr) */

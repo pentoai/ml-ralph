@@ -653,7 +653,7 @@ describe("untracked top-level entries in the ablation worktree", () => {
     expect(await targets()).toEqual(intact);
   });
 
-  test("docker mode: the eval container sees the linked entries", async () => {
+  test("docker mode: the eval container sees the linked entries; a link outside the project dangles", async () => {
     await setup({ success: 1.0, evaluate: DATA_EVALUATE });
     await untrackedFixture();
     await runWith([
@@ -661,22 +661,33 @@ describe("untracked top-level entries in the ablation worktree", () => {
       ["b.txt", "0.2"],
     ]);
     const stub = await mkdtemp(join(tmpdir(), "ml-ralph-ablation-docker-"));
+    const ablationDir = join(await realpath(dir), ".ml-ralph/ablation/dock");
     try {
-      // `docker run` minus the filesystem: only -e variables, started in -w
+      // `docker run` minus the filesystem: only -e variables, started in -w.
+      // It records, per top-level link of the ablation worktree, whether the
+      // link's target lies under a -v mount (visible in a real container) or
+      // not (dangling there).
       await Bun.write(
         join(stub, "docker"),
         `#!/bin/sh
 d="$(dirname "$0")"
 echo "$*" >> "$d/calls"
 case "$1" in
-  run) shift; envs=""; w="."
+  run) shift; envs=""; w="."; mounts=""
     while [ $# -gt 0 ]; do case "$1" in
-      -v|--name|--label|--user|--cap-drop|--security-opt|--tmpfs|--network) shift 2;;
+      -v) mounts="$mounts \${2%%:*}"; shift 2;;
+      --name|--label|--user|--cap-drop|--security-opt|--tmpfs|--network) shift 2;;
       --rm|--init|--read-only) shift;;
       -w) w="$2"; shift 2;;
       -e) case "$2" in *=*) envs="$envs $2";; esac; shift 2;;
       *) break;; esac; done
     shift
+    for l in "${ablationDir}"/* "${ablationDir}"/.[!.]*; do
+      [ -L "$l" ] || continue
+      t="$(readlink "$l")"; seen=dangling
+      for m in $mounts; do case "$t/" in "$m"/*) seen=visible;; esac; done
+      echo "$(basename "$l") $seen" >> "$d/links"
+    done
     cd "$w" && exec env -i PATH="$PATH" $envs "$@" ;;
   *) exit 0 ;;
 esac
@@ -703,6 +714,18 @@ esac
         .filter((c) => c.startsWith("run "));
       expect(runs).toHaveLength(4);
       for (const run of runs) expect(run).toContain(`-v ${real}:${real} `);
+      // Links into the project resolve in the container; ext points outside it and dangles
+      const links = (await Bun.file(join(stub, "links")).text())
+        .trim()
+        .split("\n");
+      expect([...new Set(links)].sort()).toEqual([
+        ".venv visible",
+        "data visible",
+        "ext dangling",
+        "notes.txt visible",
+      ]);
+      // Four eval starts, four links each
+      expect(links).toHaveLength(16);
       expect(await targets()).toEqual(intact);
     } finally {
       await rm(stub, { recursive: true, force: true });
