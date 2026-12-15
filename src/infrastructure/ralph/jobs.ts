@@ -20,6 +20,7 @@ import {
 } from "./critique.ts";
 import { HEARTBEAT_MS, readGpuHours, writeGpuJob } from "./gpu-hours.ts";
 import { findProjectDir } from "./log-command.ts";
+import { isMissing, mkdirUnder } from "./mkdir-under.ts";
 import { executorWrapper } from "./runpod/wrapper.ts";
 import type { CommandWrapper } from "./sandbox.ts";
 
@@ -43,19 +44,30 @@ export async function readActiveJobs(
   }
 }
 
+/** `.ml-ralph/` must already exist: a removed project fails with ENOENT instead of being recreated */
+interface ExistingProject {
+  existingProject?: boolean;
+}
+
 /** Read-modify-write active.json under a lock, so concurrent jobs do not drop each other's entries */
 async function updateActiveJobs(
   projectDir: string,
   change: (jobs: TrainingJob[]) => TrainingJob[],
+  options: ExistingProject = {},
 ): Promise<void> {
-  await mkdir(dirname(activePath(projectDir)), { recursive: true });
+  const runsDir = dirname(activePath(projectDir));
+  if (options.existingProject)
+    await mkdirUnder(join(projectDir, ".ml-ralph"), runsDir);
+  else await mkdir(runsDir, { recursive: true });
   const lock = lockPath(projectDir);
   const deadline = Date.now() + 5000;
   while (true) {
     try {
       await mkdir(lock);
       break;
-    } catch {
+    } catch (error) {
+      // The runs directory went away: no lock can ever be taken
+      if (isMissing(error)) throw error;
       if (Date.now() > deadline)
         await rm(lock, { recursive: true, force: true });
       else await new Promise((r) => setTimeout(r, 20));
@@ -71,8 +83,16 @@ async function updateActiveJobs(
   }
 }
 
-async function removeActiveJob(projectDir: string, id: string): Promise<void> {
-  await updateActiveJobs(projectDir, (jobs) => jobs.filter((j) => j.id !== id));
+async function removeActiveJob(
+  projectDir: string,
+  id: string,
+  options: ExistingProject = {},
+): Promise<void> {
+  await updateActiveJobs(
+    projectDir,
+    (jobs) => jobs.filter((j) => j.id !== id),
+    options,
+  );
 }
 
 export function isPidAlive(pid: number): boolean {
@@ -392,46 +412,50 @@ export async function runJobCommand(
           last_seen: startedAt,
         }
       : null;
-  if (ledger) await writeGpuJob(projectDir, ledger);
   // A detached job can outlive its project directory (removed by the user or a
-  // test); its late writes must not fail or recreate the directory then
+  // test). Every write below needs `.ml-ralph/` to exist and never creates it,
+  // so a late write fails with ENOENT rather than recreating the project
+  const existing = { existingProject: true };
+  if (ledger) await writeGpuJob(projectDir, ledger, existing);
   const projectGone = () => !existsSync(join(projectDir, ".ml-ralph"));
   const heartbeat = ledger
     ? setInterval(() => {
-        if (projectGone()) return;
         ledger.last_seen = Date.now();
-        void writeGpuJob(projectDir, ledger).catch(() => {
+        void writeGpuJob(projectDir, ledger, existing).catch(() => {
           // best effort: the next heartbeat writes the ledger again
         });
       }, HEARTBEAT_MS)
     : null;
-  await updateActiveJobs(projectDir, (jobs) => [
-    ...jobs.filter((j) => j.id !== id),
-    {
-      id,
-      storyId: "",
-      experimentId: "",
-      pid,
-      command: cmd.join(" "),
-      logPath,
-      ...(wrapped ? { container: wrapped.container } : {}),
-      ...(gpus !== undefined ? { gpus } : {}),
-      startedAt: new Date(startedAt).toISOString(),
-      status: "running",
-    },
-  ]);
+  await updateActiveJobs(
+    projectDir,
+    (jobs) => [
+      ...jobs.filter((j) => j.id !== id),
+      {
+        id,
+        storyId: "",
+        experimentId: "",
+        pid,
+        command: cmd.join(" "),
+        logPath,
+        ...(wrapped ? { container: wrapped.container } : {}),
+        ...(gpus !== undefined ? { gpus } : {}),
+        startedAt: new Date(startedAt).toISOString(),
+        status: "running",
+      },
+    ],
+    existing,
+  );
 
   const finish = async (code: number) => {
     if (heartbeat) clearInterval(heartbeat);
     await new Promise<void>((resolve) => log.end(resolve));
-    if (projectGone()) return;
     if (ledger) {
       const endedAt = Date.now();
-      await writeGpuJob(projectDir, {
-        ...ledger,
-        last_seen: endedAt,
-        ended_at: endedAt,
-      }).catch(() => {
+      await writeGpuJob(
+        projectDir,
+        { ...ledger, last_seen: endedAt, ended_at: endedAt },
+        existing,
+      ).catch(() => {
         // best effort: a stale ledger entry is pruned later
       });
     }
@@ -440,7 +464,10 @@ export async function runJobCommand(
         // best effort: the logs directory went away while the job ran
       });
     }
-    await removeActiveJob(projectDir, id);
+    await removeActiveJob(projectDir, id, existing).catch((error) => {
+      // The project went away while the job ran: nothing left to update
+      if (!(isMissing(error) && projectGone())) throw error;
+    });
   };
 
   if (options.detach) {
