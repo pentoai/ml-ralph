@@ -42,6 +42,7 @@ import {
   stopRun,
   tailJob,
 } from "../control/ops.ts";
+import { reproduce } from "../control/reproduce.ts";
 import { takeSnapshot } from "../control/snapshot.ts";
 import { refreshSubmissions, submitIncumbent } from "../control/submit.ts";
 import { describePods, stopPods } from "../ralph/runpod/pods-command.ts";
@@ -235,6 +236,24 @@ export const TOOLS: ToolDef[] = [
       "The last run report (report.md): problem, end reason, the incumbent's search and holdout scores and commit, one claim per runner eval. Written when a run ends.",
     readOnly: true,
     run: async (project) => unwrap(await readReport(project)),
+  }),
+  tool({
+    name: "reproduce",
+    title: "Reproduce an eval",
+    description:
+      'Score a recorded eval again: check out its commit in a throwaway worktree, check the candidate hash, run the locked evaluator on the search split with the same seeds and compare. verdict "reproduced" when |new mean - recorded mean| <= max(recorded std, new std). Records nothing. Refused for a failed or ablation eval, one under another eval lock, or one whose commit or candidate is gone; runs as long as the eval did.',
+    input: { eval_id: z.string().min(1) },
+    run: async (project, args) => {
+      const outcome = await reproduce(project, args.eval_id);
+      if (outcome.kind === "refused")
+        throw new ToolError(`refused: ${outcome.error}`);
+      if (outcome.kind === "failed") {
+        throw new ToolError(
+          `the evaluator failed${outcome.seed !== undefined ? ` on seed ${outcome.seed}` : ""} (${outcome.code}): ${outcome.reason}`,
+        );
+      }
+      return outcome.report;
+    },
   }),
   tool({
     name: "jobs",

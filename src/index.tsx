@@ -134,6 +134,7 @@ Watch:
   ml-ralph events [-n N] [--type T[,T]] [--json]   The research log
   ml-ralph logs [-n N] [--follow] The agent's output
   ml-ralph report                 The last run report
+  ml-ralph reproduce <eval_id> [--json]   Score a recorded eval again from its commit and compare
   ml-ralph job list | stop <id> | tail <id>        Training jobs
   ml-ralph pods [list|stop|reap]  RunPod pods of a project with executor.type "runpod" (reap: stop idle ones, for cron)
   ml-ralph tui [project-path]     Live view with the same actions (also: ml-ralph with no arguments)

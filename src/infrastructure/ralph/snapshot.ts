@@ -8,10 +8,25 @@ import { readdir, realpath, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { runGit } from "./git.ts";
 
-const SNAPSHOTS_DIR = ".ml-ralph/snapshots";
+export const SNAPSHOTS_DIR = ".ml-ralph/snapshots";
 
 /** Never linked into a snapshot: git's own entry and the runner's state */
 const SKIP = new Set([".git", ".ml-ralph"]);
+
+/**
+ * Link every top-level entry of `workDir` that the checkout in `dir` lacks
+ * (data, cached artifacts, a virtualenv) into `dir`, so code checked out at an
+ * older commit finds the same untracked files the candidate was scored with.
+ */
+export async function linkUntracked(workDir: string, dir: string) {
+  const present = new Set(await readdir(dir));
+  for (const name of await readdir(workDir)) {
+    if (SKIP.has(name) || present.has(name)) continue;
+    // Resolve first: a worker's data is itself a link to the project's
+    const target = await realpath(join(workDir, name)).catch(() => null);
+    if (target) await symlink(target, join(dir, name));
+  }
+}
 
 /**
  * Check out `sha` of `workDir` into a fresh directory under the project's
@@ -33,15 +48,7 @@ export async function withSnapshot<T>(
   ]);
   if (added.code !== 0) return fn(options.workDir);
   try {
-    const present = new Set(await readdir(dir));
-    for (const name of await readdir(options.workDir)) {
-      if (SKIP.has(name) || present.has(name)) continue;
-      // Resolve first: a worker's data is itself a link to the project's
-      const target = await realpath(join(options.workDir, name)).catch(
-        () => null,
-      );
-      if (target) await symlink(target, join(dir, name));
-    }
+    await linkUntracked(options.workDir, dir);
     return await fn(dir);
   } finally {
     await runGit(options.workDir, ["worktree", "remove", "--force", dir]);

@@ -175,7 +175,10 @@ async function readStderr(
   return text;
 }
 
-/** One evaluator run; `remote`: on a pod, whose start line starts the timeout. Exported for its tests */
+/**
+ * One evaluator run; `remote`: on a pod, whose start line starts the timeout.
+ * `interruptible`: SIGINT stops it like SIGTERM does (exit 130). Exported for its tests
+ */
 export async function runSeed(
   argv: string[],
   cwd: string,
@@ -185,6 +188,7 @@ export async function runSeed(
   redact: string[],
   removeContainer?: () => void,
   remote = false,
+  interruptible = false,
 ): Promise<SeedRun> {
   let proc: ReturnType<typeof Bun.spawn>;
   let started = Date.now();
@@ -227,14 +231,16 @@ export async function runSeed(
       splitPodUsage(text.split(`${REMOTE_START_LINE}\n`).join("")),
   );
   // Stopped (a background eval when its run ends): the seed's command goes too, wherever it runs
-  const onStop = () => {
+  const onStop = (signal: NodeJS.Signals) => {
     killTree(proc, "SIGTERM");
     removeContainer?.();
-    process.exit(143);
+    process.exit(signal === "SIGINT" ? 130 : 143);
   };
   process.once("SIGTERM", onStop);
+  if (interruptible) process.once("SIGINT", onStop);
   const outcome = await Promise.race([proc.exited, timeout]);
   process.off("SIGTERM", onStop);
+  process.off("SIGINT", onStop);
   clearTimeout(timer);
 
   if (outcome === "timeout") {
@@ -296,7 +302,7 @@ function seedTimes(scores: EvalSeedScore[]): string {
     .join("");
 }
 
-function summarize(scores: number[]): { mean: number; std: number } {
+export function summarize(scores: number[]): { mean: number; std: number } {
   const mean = scores.reduce((a, b) => a + b, 0) / scores.length;
   const std =
     scores.length > 1
@@ -406,6 +412,16 @@ export interface EvaluatorRunOptions {
   sealedMounts?: string[];
   /** Told when each seed starts and how it scored */
   progress?: (line: string) => void;
+  /** SIGINT stops the running seed (its process tree and container) and exits 130 */
+  interruptible?: boolean;
+}
+
+/** Why the evaluator run stopped; `seed` and `code` are set when a seed failed */
+export interface EvaluatorFailure {
+  ok: false;
+  reason: string;
+  seed?: number;
+  code?: SeedFailureCode;
 }
 
 /**
@@ -417,9 +433,7 @@ export interface EvaluatorRunOptions {
  */
 export async function runEvaluatorSeeds(
   options: EvaluatorRunOptions,
-): Promise<
-  { ok: true; scores: EvalSeedScore[] } | { ok: false; reason: string }
-> {
+): Promise<{ ok: true; scores: EvalSeedScore[] } | EvaluatorFailure> {
   // No sandbox: the project's executor decides where the evaluator runs (here, or on a RunPod pod)
   const executor = options.wrap
     ? { ok: true as const, wrap: options.wrap }
@@ -481,12 +495,15 @@ export async function runEvaluatorSeeds(
         redact,
         wrapped?.remove,
         remote,
+        options.interruptible,
       );
       wrapped?.remove();
       if (!run.ok) {
         return {
           ok: false,
           reason: holdoutPath ? run.code : redactSecrets(run.reason, redact),
+          seed,
+          code: run.code,
         };
       }
       progress(
