@@ -36,6 +36,7 @@ import {
   tailJob,
   utcMinute,
 } from "./ops.ts";
+import { REPRODUCE_HELP, runReproduceCommand } from "./reproduce.ts";
 import {
   isRunLive,
   type OutputLine,
@@ -58,6 +59,7 @@ export const CONTROL_COMMANDS = [
   "holdout",
   "contract",
   "manual",
+  "reproduce",
   ...TRACKING_COMMANDS,
 ] as const;
 
@@ -207,6 +209,7 @@ const HELP: Record<string, string> = {
     "Usage: ml-ralph holdout set <absolute path outside the project>\n       ml-ralph holdout status",
   contract: "Usage: ml-ralph contract relock|stop",
   job: "Usage: ml-ralph job list | stop <job id> | tail <job id> [-n N]",
+  reproduce: REPRODUCE_HELP,
 };
 
 const positiveInt = (value: string | true | undefined, fallback: number) => {
@@ -284,6 +287,9 @@ export async function runControlCommand(
   switch (command) {
     case "manual":
       return ok(MANUAL);
+
+    case "reproduce":
+      return runReproduceCommand(project, flags, rest);
 
     case "status": {
       const status = await getStatus(project);

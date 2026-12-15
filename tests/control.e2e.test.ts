@@ -466,6 +466,7 @@ describe("operating a run over MCP", () => {
       "events",
       "output",
       "report",
+      "reproduce",
       "jobs",
       "stop_job",
       "tail_job",

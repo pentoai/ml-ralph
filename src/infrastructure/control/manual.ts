@@ -156,7 +156,24 @@ commit, and one claim per runner eval. The best commit is tagged
 \`ralph/best\`. Summarise it for the user and state the end reason plainly: a
 run that hit a budget cap did not succeed.
 
-## 5. Track runs and submit to a leaderboard
+## 5. Reproduce a score
+
+**reproduce** (\`<eval_id>\`, \`--json\`) re-scores one recorded eval:
+it checks the eval's commit out into a throwaway detached worktree (the
+project's untracked top-level entries, such as data, are linked in), checks
+the candidate there still has the eval's \`candidate_hash\`, runs the locked
+evaluate.py on the search split with the eval's seeds (in an eval container
+in Docker sandbox mode) and prints the recorded and the reproduced mean and
+std. The verdict is \`reproduced\` when the means differ by at most the
+larger of the two stds (exactly equal when both are 0), else \`diverged\`
+(exit 1). It records nothing. It refuses, running nothing (exit 2), when the
+project has no records store, the eval has no metrics.json, did not finish
+\`ok\`, was scored under another eval lock, is an ablation eval, its commit
+is not in the repository, or its candidate hash differs
+(\`candidate_hash_mismatch\`). A failed or timed-out seed exits 3 with no
+verdict. It takes as long as the eval did.
+
+## 6. Track runs and submit to a leaderboard
 
 - **snapshot** (\`--out <file>\`) — one JSON document with everything below:
   status, every runner-scored eval and promotion, the whole research log, the
@@ -188,7 +205,7 @@ tuning against them. \`snapshot\` and \`submit\` are refused inside its session.
   records under ~/.config/ml-ralph/records/; never edit those either.
 - Do not read, move or mention the holdout data.
 - Do not edit the research agent's code while a run is active.
-- Control commands (start, stop, approve, holdout, hint, snapshot, submit) are
+- Control commands (start, stop, approve, holdout, hint, reproduce, snapshot, submit) are
   refused inside the research agent's own session.
 
 ## CLI reference
@@ -208,6 +225,7 @@ ml-ralph results [--json]        verified scores and promotions
 ml-ralph events [-n N] [--type T] [--json]
 ml-ralph logs [-n N] [--follow]  the agent's output                        [output]
 ml-ralph report                  the last run report
+ml-ralph reproduce <eval_id> [--json]   score an eval again from its commit
 ml-ralph contract relock|stop    answer a pause                            [resolve_contract_change]
 ml-ralph job list                training jobs                             [jobs]
 ml-ralph job stop <id>                                                     [stop_job]
