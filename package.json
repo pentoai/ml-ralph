@@ -1,6 +1,6 @@
 {
   "name": "@pentoai/ml-ralph",
-  "version": "0.4.72",
+  "version": "0.4.73",
   "description": "Autonomous ML research loop with runner-verified results; operate it from the CLI, over MCP or in a TUI",
   "module": "src/index.tsx",
   "type": "module",
@@ -31,6 +31,7 @@
     "metrics:deps": "depcruise src --config .dependency-cruiser.cjs",
     "metrics:check": "bun run metrics:fta --output-limit 10 && bun run metrics:jscpd && bun run metrics:cccc",
     "check": "bun run lint && bun run typecheck",
+    "bench:check": "bun scripts/check-bench.ts",
     "verify": "bun run lint && bun run typecheck && bun run test && bun run metrics:check && bun run metrics:deps && bun run lint:unused",
     "prepare": "husky && bun scripts/cccc-install.ts",
     "skills:install": "skills experimental_install --frozen-lockfile -a claude-code"
