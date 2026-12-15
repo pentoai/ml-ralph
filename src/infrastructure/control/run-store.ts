@@ -15,6 +15,7 @@
 
 import { appendFile, mkdir, readdir, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import type { AgentKind } from "../ralph/agent.ts";
 import type { BudgetStatus } from "../ralph/budget.ts";
 import { holdoutConfigFile } from "../ralph/holdout-config.ts";
 import { isPidAlive } from "../ralph/jobs.ts";
@@ -45,6 +46,8 @@ export interface RunState {
   max_iterations: number;
   workers: number;
   sandbox: "docker" | "none" | "config";
+  /** The agent each iteration runs; absent in states written before --agent (claude) */
+  agent?: AgentKind;
   pending_hints: number;
   budget?: BudgetStatus;
   /** Set while paused: what changed, and why the last re-lock failed */

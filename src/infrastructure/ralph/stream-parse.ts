@@ -152,6 +152,14 @@ export function parseStreamEvent(
         });
       }
     }
+  } else if (eventType === "error") {
+    // claude prints none; a Codex error event is rewritten into one (codex-stream.ts)
+    const message = event.message;
+    outputs.push({
+      type: "error",
+      content: typeof message === "string" && message ? message : "error",
+      isError: true,
+    });
   }
   // "result" and other event types emit nothing here
 

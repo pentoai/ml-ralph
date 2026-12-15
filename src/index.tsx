@@ -121,11 +121,11 @@ Set up:
   ml-ralph manual                 The operator manual (also the MCP resource ml-ralph://manual)
 
 Run:
-  ml-ralph start [--max-iterations N] [--workers 1|2] [--sandbox docker|none]
-                                  Start a run in the background
+  ml-ralph start [--max-iterations N] [--workers 1|2] [--sandbox docker|none] [--agent claude|codex]
+                                  Start a run in the background (--agent codex: see the README for its limits)
   ml-ralph stop                   Stop it and write the report
   ml-ralph continue [--max-iterations N]
-                                  Start the last run again with its settings and the iterations it had left
+                                  Start the last run again with its settings (agent included) and the iterations it had left
   ml-ralph hint "<text>"          Guidance for every worker's next iteration (or the next run)
   ml-ralph contract relock|stop   Answer a pause (a locked eval file changed)
 
@@ -210,9 +210,13 @@ if (command === "_run") {
     "--max-iterations",
     "--workers",
     "--sandbox",
+    "--agent",
   ]);
   const sandbox = flags.get("--sandbox");
+  const { parseAgent } = await import("./infrastructure/ralph/agent.ts");
+  const agent = parseAgent(flags.get("--agent"));
   const state = await runDaemon({
+    ...(agent.ok ? { agent: agent.agent } : {}),
     projectPath: positional[0] ?? process.cwd(),
     maxIterations: Number(flags.get("--max-iterations") ?? 10),
     workers: Number(flags.get("--workers") ?? 1),

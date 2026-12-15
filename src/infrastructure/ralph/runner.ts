@@ -10,6 +10,13 @@ import {
   readMaxAblations,
   runAblationPhase,
 } from "./ablation.ts";
+import {
+  type AgentKind,
+  agentCommand,
+  agentFailure,
+  agentLines,
+  noCostReason,
+} from "./agent.ts";
 import { agentBinDir, pathWithBin } from "./agent-bin.ts";
 import { stopBackground } from "./background.ts";
 import {
@@ -28,6 +35,7 @@ import {
   resetExperimentCount,
   writeRunId,
 } from "./budget.ts";
+import { claudeLines, type LineTranslator } from "./codex-stream.ts";
 import {
   buildContextPrompt,
   countLogLines,
@@ -131,6 +139,8 @@ const MAX_TIMER_MS = 2_147_483_647;
 export interface RunnerConfig {
   projectPath: string;
   maxIterations?: number;
+  /** The agent each iteration spawns (default claude) */
+  agent?: AgentKind;
   /** Iteration loops to run, each in its own git worktree, sharing one budget (1 or 2; default 1) */
   workers?: number;
   /** "docker": claude runs in a container that mounts only the project (default: config.json `sandbox`, else host) */
@@ -216,6 +226,8 @@ interface WorkerCtx {
   /** Name of the container claude runs in, in sandbox mode */
   container: string | null;
   lastToolCall: ToolCallRef | null;
+  /** Rewrites its agent's stdout into claude stream-json; new for each process */
+  lines: LineTranslator;
   /** The running total_cost_usd of its current claude session; null until a result event reports one */
   iterationCost: number | null;
   /** The runner's decisions on this worker's candidates, for its next prompt */
@@ -251,6 +263,7 @@ const newWorker = (
   process: null,
   container: null,
   lastToolCall: null,
+  lines: claudeLines(),
   iterationCost: null,
   feedback: [],
   alive: true,
@@ -268,7 +281,7 @@ If you have a candidate you believe is a new best, follow "Completing a Candidat
 Only the runner decides whether a candidate is promoted, and only the runner ends the run.`;
 
 export class RalphRunner {
-  private config: RunnerConfig & { maxIterations: number };
+  private config: RunnerConfig & { maxIterations: number; agent: AgentKind };
   private running = false;
   /** The run's loops, in worker order; empty until start() */
   private workers: WorkerCtx[] = [];
@@ -315,7 +328,11 @@ export class RalphRunner {
     null;
 
   constructor(config: RunnerConfig) {
-    this.config = { ...config, maxIterations: config.maxIterations ?? 10 };
+    this.config = {
+      ...config,
+      maxIterations: config.maxIterations ?? 10,
+      agent: config.agent ?? "claude",
+    };
   }
 
   /**
@@ -924,6 +941,7 @@ export class RalphRunner {
         projectPath: this.config.projectPath,
         runId: this.budgetRunId,
         endReason,
+        agent: this.config.agent,
         ablation: endReason === "run_complete" ? this.ablation : undefined,
       });
     } catch (error) {
@@ -1020,8 +1038,7 @@ export class RalphRunner {
           type: "budget_warning",
           run_id: this.budgetRunId,
           iteration: this.currentIteration,
-          reason:
-            "no result event with total_cost_usd; this iteration counted as $0",
+          reason: noCostReason(this.config.agent),
         },
         w,
       );
@@ -1604,15 +1621,8 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
       w,
     );
 
-    const cmd = [
-      "claude",
-      "--dangerously-skip-permissions",
-      "--verbose",
-      "-p",
-      prompt,
-      "--output-format",
-      "stream-json",
-    ];
+    const cmd = agentCommand(this.config.agent, prompt);
+    w.lines = agentLines(this.config.agent);
 
     // The agent's environment never carries the holdout path, even if the user exported it
     const { [HOLDOUT_PATH_ENV]: _holdout, ...agentEnv } = process.env;
@@ -1679,6 +1689,8 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
       proc = Bun.spawn(spawnCmd, {
         cwd: w.dir,
         detached: true,
+        // codex exec reads stdin to its end before it starts
+        stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
         env: spawnEnv,
@@ -1802,21 +1814,35 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
         );
         throw new UsageLimitError(resetAt, oneLine(limit));
       }
+      // codex states the cause (a 401) in its stream; its stderr holds only log lines
       const errorDetail =
-        stderrText.trim().slice(-500) || `exit code ${exitCode}`;
-      throw new Error(`Claude process failed: ${errorDetail}`);
+        w.lines.lastError ||
+        stderrText.trim().slice(-500) ||
+        `exit code ${exitCode}`;
+      throw new Error(agentFailure(this.config.agent, errorDetail));
     }
 
     return fullResult;
   }
 
-  /**
-   * Parse one stdout line, emit its events and return the running result text
-   */
+  /** Parse one agent stdout line, emit its events and return the running result text */
   protected processLine(
     line: string,
     fullResult: string,
     w: WorkerCtx = this.firstWorker(),
+  ): string {
+    let result = fullResult;
+    for (const l of w.lines.translate(line)) {
+      result = this.processStreamLine(l, result, w);
+    }
+    return result;
+  }
+
+  /** One claude stream-json line */
+  private processStreamLine(
+    line: string,
+    fullResult: string,
+    w: WorkerCtx,
   ): string {
     const parsed = parseStreamLine(line, w.lastToolCall, this.holdoutNeedles);
     w.lastToolCall = parsed.lastToolCall;
