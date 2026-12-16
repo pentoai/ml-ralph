@@ -6,7 +6,18 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { lstatSync, readdirSync, readlinkSync } from "node:fs";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readlink,
+  realpath,
+  rm,
+  symlink,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runAblationPhase, runAblations } from "./ablation.ts";
@@ -16,6 +27,7 @@ import { runGit } from "./git.ts";
 import type { PromotionDeps } from "./promotion.ts";
 import { auditClaims } from "./report.ts";
 import { RalphRunner, type RunCompleteReason } from "./runner.ts";
+import { withSnapshot } from "./snapshot.ts";
 
 const EVALUATE = `import argparse, json, os
 p = argparse.ArgumentParser()
@@ -77,16 +89,20 @@ const reportText = async () => {
   ).text();
 };
 
+/** EVALUATE plus a weight read from the untracked data/ directory next to the candidate */
+const DATA_EVALUATE = `${EVALUATE.replace("print(", "with open(os.path.join(a.candidate, '..', 'data', 'w.txt')) as f:\n    total += float(f.read().strip())\nprint(")}`;
+
 async function setup(opts: {
   success: number;
   maxAblations?: number;
   config?: Record<string, unknown>;
+  evaluate?: string;
 }) {
   dir = await mkdtemp(join(tmpdir(), "ml-ralph-ablation-"));
   await mkdir(join(dir, ".ml-ralph/eval"), { recursive: true });
   await mkdir(join(dir, "feat"), { recursive: true });
   await git("init", "-q");
-  await Bun.write(join(dir, ".gitignore"), ".ml-ralph/\n");
+  await Bun.write(join(dir, ".gitignore"), ".ml-ralph/\ndata/\n.venv/\n");
   await Bun.write(join(dir, "feat/base.txt"), "0.5\n");
   await git("add", ".");
   await git("commit", "-m", "baseline");
@@ -99,7 +115,10 @@ async function setup(opts: {
     join(dir, ".ml-ralph/eval/contract.json"),
     JSON.stringify(contract(opts.success)),
   );
-  await Bun.write(join(dir, ".ml-ralph/eval/evaluate.py"), EVALUATE);
+  await Bun.write(
+    join(dir, ".ml-ralph/eval/evaluate.py"),
+    opts.evaluate ?? EVALUATE,
+  );
   expect((await lockEvalContract(dir)).ok).toBe(true);
   await Bun.write(
     join(dir, ".ml-ralph/log.jsonl"),
@@ -489,5 +508,227 @@ describe("claim audit of the Ablations table", () => {
     expect(
       auditClaims(table("| abc | - | - | - | skipped: cap |"), log),
     ).toEqual([]);
+  });
+});
+
+describe("untracked top-level entries in the ablation worktree", () => {
+  let outside: string;
+  afterEach(async () => {
+    if (outside) await rm(outside, { recursive: true, force: true });
+  });
+
+  /** Untracked data, a virtualenv, a file, a link to data outside the project, and the runner's state */
+  async function untrackedFixture() {
+    await mkdir(join(dir, "data"), { recursive: true });
+    await Bun.write(join(dir, "data/w.txt"), "2\n");
+    await mkdir(join(dir, ".venv/bin"), { recursive: true });
+    await Bun.write(join(dir, ".venv/bin/python"), "venv\n");
+    await Bun.write(join(dir, "notes.txt"), "notes\n");
+    outside = await mkdtemp(join(tmpdir(), "ml-ralph-ablation-ext-"));
+    await Bun.write(join(outside, "big.bin"), "external\n");
+    await symlink(outside, join(dir, "ext"));
+  }
+
+  /** Every symlink at the top level of `root`, with its target */
+  async function topLinks(root: string) {
+    const links: Record<string, string> = {};
+    for (const name of await readdir(root)) {
+      const stat = await lstat(join(root, name));
+      if (stat.isSymbolicLink()) links[name] = await readlink(join(root, name));
+    }
+    return links;
+  }
+
+  /** The real contents of every link target, to check nothing was deleted or changed */
+  const targets = async () => ({
+    data: await Bun.file(join(dir, "data/w.txt")).text(),
+    venv: await Bun.file(join(dir, ".venv/bin/python")).text(),
+    notes: await Bun.file(join(dir, "notes.txt")).text(),
+    ext: await Bun.file(join(outside, "big.bin")).text(),
+  });
+  const intact = {
+    data: "2\n",
+    venv: "venv\n",
+    notes: "notes\n",
+    ext: "external\n",
+  };
+
+  test("links exactly the entries the promotion gate's checkout links, never .git or .ml-ralph", async () => {
+    await setup({ success: 1.0, evaluate: DATA_EVALUATE });
+    await untrackedFixture();
+    await runWith([
+      ["a.txt", "0.1"],
+      ["b.txt", "0.2"],
+    ]);
+    const real = await realpath(dir);
+    const ablationDir = join(real, ".ml-ralph/ablation/links");
+    const seen: Array<Record<string, string>> = [];
+    const outcome = await runAblations({
+      projectPath: dir,
+      runId: "links",
+      maxAblations: 5,
+      stopReason: () => null,
+      onRow: async () => undefined,
+      // Inspect the worktree at every evaluator start, then run it on the host
+      wrap: (argv) => {
+        const links: Record<string, string> = {};
+        for (const name of readdirSync(ablationDir)) {
+          const p = join(ablationDir, name);
+          if (lstatSync(p).isSymbolicLink()) {
+            links[name] = readlinkSync(p);
+          }
+        }
+        seen.push(links);
+        return { argv, container: "none", remove: () => undefined };
+      },
+    });
+    expect(
+      outcome.state === "ran" && outcome.rows.map((r) => r.status),
+    ).toEqual(["ok", "ok"]);
+
+    // The promotion gate's detached checkout of ralph/best, same fixture
+    const best = await git("rev-parse", "ralph/best");
+    const promotion = await withSnapshot(
+      { projectDir: real, workDir: real, sha: best, id: "compare" },
+      (snap) => topLinks(snap),
+    );
+    expect(Object.keys(promotion).sort()).toEqual([
+      ".venv",
+      "data",
+      "ext",
+      "notes.txt",
+    ]);
+    // Two ablations, two seeds each: the same set at every evaluator start
+    expect(seen).toHaveLength(4);
+    for (const links of seen) expect(links).toEqual(promotion);
+    expect(seen[0]?.[".git"]).toBeUndefined();
+    expect(seen[0]?.[".ml-ralph"]).toBeUndefined();
+    expect(await targets()).toEqual(intact);
+  });
+
+  test("a candidate that reads an untracked data directory scores instead of failing", async () => {
+    await setup({ success: 1.0, evaluate: DATA_EVALUATE });
+    await untrackedFixture();
+    const { completions } = await runWith([
+      ["a.txt", "0.1"],
+      ["b.txt", "0.2"],
+    ]);
+    expect(completions).toEqual(["completed"]);
+    const log = await events("ablation");
+    expect(log.map((e) => e.status)).toEqual(["ok", "ok"]);
+    // Best is 0.5 + 0.1 + 0.2 + 2 (data); each revert drops one change
+    expect(log[0].mean).toBeCloseTo(2.7);
+    expect(log[1].mean).toBeCloseTo(2.6);
+    // Worktree and links gone, link targets untouched
+    expect(
+      await readdir(join(dir, ".ml-ralph/ablation")).catch(() => []),
+    ).toEqual([]);
+    expect((await git("worktree", "list")).split("\n")).toHaveLength(1);
+    expect(await targets()).toEqual(intact);
+  });
+
+  test("a failed ablation still removes the worktree and its links, and leaves the targets intact", async () => {
+    await setup({ success: 1.0, evaluate: DATA_EVALUATE });
+    await untrackedFixture();
+    await runWith([["a.txt", "0.1"]]);
+    const outcome = await runAblations({
+      projectPath: dir,
+      runId: "fails",
+      maxAblations: 5,
+      stopReason: () => null,
+      onRow: async () => undefined,
+      wrap: (_argv) => ({
+        argv: ["false"],
+        container: "none",
+        remove: () => undefined,
+      }),
+    });
+    expect(
+      outcome.state === "ran" && outcome.rows.map((r) => r.status),
+    ).toEqual(["failed"]);
+    expect(
+      await lstat(join(dir, ".ml-ralph/ablation/fails")).catch(() => null),
+    ).toBeNull();
+    expect((await git("worktree", "list")).split("\n")).toHaveLength(1);
+    expect(await targets()).toEqual(intact);
+  });
+
+  test("docker mode: the eval container sees the linked entries; a link outside the project dangles", async () => {
+    await setup({ success: 1.0, evaluate: DATA_EVALUATE });
+    await untrackedFixture();
+    await runWith([
+      ["a.txt", "0.1"],
+      ["b.txt", "0.2"],
+    ]);
+    const stub = await mkdtemp(join(tmpdir(), "ml-ralph-ablation-docker-"));
+    const ablationDir = join(await realpath(dir), ".ml-ralph/ablation/dock");
+    try {
+      // `docker run` minus the filesystem: only -e variables, started in -w.
+      // It records, per top-level link of the ablation worktree, whether the
+      // link's target lies under a -v mount (visible in a real container) or
+      // not (dangling there).
+      await Bun.write(
+        join(stub, "docker"),
+        `#!/bin/sh
+d="$(dirname "$0")"
+echo "$*" >> "$d/calls"
+case "$1" in
+  run) shift; envs=""; w="."; mounts=""
+    while [ $# -gt 0 ]; do case "$1" in
+      -v) mounts="$mounts \${2%%:*}"; shift 2;;
+      --name|--label|--user|--cap-drop|--security-opt|--tmpfs|--network) shift 2;;
+      --rm|--init|--read-only) shift;;
+      -w) w="$2"; shift 2;;
+      -e) case "$2" in *=*) envs="$envs $2";; esac; shift 2;;
+      *) break;; esac; done
+    shift
+    for l in "${ablationDir}"/* "${ablationDir}"/.[!.]*; do
+      [ -L "$l" ] || continue
+      t="$(readlink "$l")"; seen=dangling
+      for m in $mounts; do case "$t/" in "$m"/*) seen=visible;; esac; done
+      echo "$(basename "$l") $seen" >> "$d/links"
+    done
+    cd "$w" && exec env -i PATH="$PATH" $envs "$@" ;;
+  *) exit 0 ;;
+esac
+`,
+      );
+      await chmod(join(stub, "docker"), 0o755);
+      const logged: Array<Record<string, unknown>> = [];
+      await runAblationPhase({
+        projectPath: dir,
+        runId: "dock",
+        maxAblations: 5,
+        dockerBin: join(stub, "docker"),
+        stopReason: () => null,
+        log: async (event) => {
+          logged.push(event);
+        },
+      });
+      expect(logged.map((e) => e.status)).toEqual(["ok", "ok"]);
+      expect(logged[0]?.mean).toBeCloseTo(2.7);
+      // Each eval ran in a container that mounts the project, where the links point
+      const real = await realpath(dir);
+      const runs = (await Bun.file(join(stub, "calls")).text())
+        .split("\n")
+        .filter((c) => c.startsWith("run "));
+      expect(runs).toHaveLength(4);
+      for (const run of runs) expect(run).toContain(`-v ${real}:${real} `);
+      // Links into the project resolve in the container; ext points outside it and dangles
+      const links = (await Bun.file(join(stub, "links")).text())
+        .trim()
+        .split("\n");
+      expect([...new Set(links)].sort()).toEqual([
+        ".venv visible",
+        "data visible",
+        "ext dangling",
+        "notes.txt visible",
+      ]);
+      // Four eval starts, four links each
+      expect(links).toHaveLength(16);
+      expect(await targets()).toEqual(intact);
+    } finally {
+      await rm(stub, { recursive: true, force: true });
+    }
   });
 });
