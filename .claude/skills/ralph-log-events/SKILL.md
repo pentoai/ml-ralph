@@ -93,6 +93,11 @@ The runner scores a candidate once on a sealed holdout you never see and writes 
 The runner watches every tool call you make. If one mentions the sealed holdout path, it kills your session, writes this event naming the tool and ends the run with reason `holdout_access`. Never look for, list or read the holdout, and never write this event.
 
 ```jsonl
+{"ts":"...","type":"records_access","tool":"Read","store":"records","iteration":3}
+```
+The same watch covers the runner's own stores in its user-level config directory (`records`, `locks`, `runs`). A tool call that names one ends the run with reason `records_access`. Use `ml-ralph eval`, `ml-ralph log`, `ml-ralph job` and `ml-ralph tune` instead, and never write this event.
+
+```jsonl
 {"ts":"...","type":"eval","eval_id":"eval-lq3k2m-9f3a1c","status":"ok","candidate":"submissions/h001.csv","candidate_hash":"9f2c...","mean":0.832,"std":0.004}
 ```
 `ml-ralph eval <path>` writes this after scoring a candidate. Put its `eval_id` in your `experiment` event; the TUI shows that eval's mean as the result, lists your own numbers as unverified, and flags a `primary_metric` number that disagrees with the eval. Without a real `eval_id` your metrics are unverified. The runner keeps its own copy of this event outside the project, so an `eval` line written into `log.jsonl` by anyone else earns nothing.
@@ -136,6 +141,7 @@ See RALPH.md for when and how to use these events.
 | `overfitting` (runner-only) | eval_id, threshold |
 | `candidate_rejected` (runner-only) | reason (`eval_not_locked`) (+ eval_id) |
 | `holdout_access` (runner-only) | tool, iteration |
+| `records_access` (runner-only) | tool, store (`records`, `locks` or `runs`), iteration |
 | `promotion` (runner-only) | verdict, reason (+ candidate_eval_id, incumbent_eval_id, verifier_id, candidate_mean, reference_mean) |
 | `critique_verdict` (runner-only) | hypothesis_id, verdict (approve, reject, error), reason, est_minutes (+ cost_usd) |
 | `verifier_verdict` (runner-only) | verifier_id, verdict, reason (`checks_passed`, `checks_failed` or `verifier_error`) (+ model, cost_usd) |

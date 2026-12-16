@@ -144,6 +144,8 @@ minutes is plenty.
   reads it.
 - \`end_reason = "holdout_access"\`: a tool call named the holdout. Treat the
   run's results as suspect and tell the user.
+- \`end_reason = "records_access"\`: a tool call named the runner's records,
+  locks or runs store. Treat the run's results as suspect and tell the user.
 - A \`completion_blocked\` entry in \`results.completion\` with
   \`holdout_not_configured\`: the candidate met the target on the search split
   but there is no holdout to confirm it.

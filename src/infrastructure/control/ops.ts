@@ -383,6 +383,8 @@ const END_NOTES: Record<NonNullable<RunState["end_reason"]>, string> = {
     "the run was stopped because a locked eval file changed; restore it or `ml-ralph unlock` and approve again",
   holdout_access:
     "the run was stopped because a tool call named the sealed holdout; review the log before starting again",
+  records_access:
+    "the run was stopped because a tool call named the runner's records, locks or runs store; review the log before starting again",
   user_stopped:
     "the run was stopped; `ml-ralph continue` continues it with the same settings",
   error: "the run ended with an error; fix it, then `ml-ralph continue`",

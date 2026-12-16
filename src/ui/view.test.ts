@@ -86,6 +86,19 @@ describe("run badge and keys", () => {
     );
   });
 
+  test.each(["holdout_access", "records_access"] as const)(
+    "the end line names a guard ending (%s)",
+    (reason) => {
+      const ended = status({
+        state: "ended",
+        end_reason: reason,
+        iteration: 1,
+        max_iterations: 5,
+      });
+      expect(runBadge(ended).text).toContain(`ended: ${reason}`);
+    },
+  );
+
   test("a paused run offers the contract decision, and jobs add their keys", () => {
     const paused = status({ state: "paused", iteration: 1, max_iterations: 5 });
     const keys = keyHints(paused, 2, "activity");

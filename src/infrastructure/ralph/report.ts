@@ -24,7 +24,8 @@ export type ReportEndReason =
   | "error"
   | "contract_changed"
   | "eval_gate_failed"
-  | "holdout_access";
+  | "holdout_access"
+  | "records_access";
 
 export const REPORTS_DIR = ".ml-ralph/reports";
 const NO_PROMOTION_LINE = "no candidate was promoted";

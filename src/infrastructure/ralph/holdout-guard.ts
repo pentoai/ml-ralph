@@ -1,10 +1,11 @@
 /**
- * Holdout guard - spots a tool call in the claude stream that mentions the sealed holdout path
+ * Holdout guard - spots a tool call in the claude stream that mentions the
+ * sealed holdout path, or one of the runner's own stores (records, locks, runs)
  */
 
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { holdoutConfigFile, readHoldoutPath } from "./holdout-config.ts";
 
 /**
@@ -205,6 +206,69 @@ export function findHoldoutToolUse(
     ) {
       return { toolName: typeof name === "string" && name ? name : "unknown" };
     }
+  }
+  return null;
+}
+
+/** The runner's user-level stores next to config.json that the agent must not name */
+export const RUNNER_STORES = ["records", "locks", "runs"] as const;
+export type RunnerStore = (typeof RUNNER_STORES)[number];
+
+/** One store's needles: the store directory, which also covers every path below it */
+export interface StoreNeedles {
+  store: RunnerStore;
+  needles: HoldoutNeedles;
+}
+
+/** The real path of `path`, resolving its nearest existing ancestor when it does not exist yet */
+async function realpathOfNearest(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch {
+    const parent = dirname(path);
+    if (parent === path) return path;
+    return join(await realpathOfNearest(parent), basename(path));
+  }
+}
+
+/**
+ * The needles for the runner's stores: `<config dir>/records`, `locks` and
+ * `runs`, where the config dir resolves as for config.json
+ * ($XDG_CONFIG_HOME/ml-ralph, else ~/.config/ml-ralph). Each store is named
+ * as configured, under the config dir's real path, and by its own real path
+ * (a store may be a symlink). Needed whether or not a holdout is configured.
+ */
+export async function loadStoreNeedles(
+  env: Record<string, string | undefined> = process.env,
+): Promise<StoreNeedles[]> {
+  const dir = dirname(holdoutConfigFile(env));
+  const dirReal = await realpathOfNearest(dir);
+  return Promise.all(
+    RUNNER_STORES.map(async (store) => {
+      const path = join(dir, store);
+      const real = await realpathOfNearest(path);
+      return {
+        store,
+        needles: holdoutNeedles(path, join(dirReal, store), real),
+      };
+    }),
+  );
+}
+
+/**
+ * The first store a tool_use block of an `assistant` event names, with the
+ * tool's name. The same matching as `findHoldoutToolUse` (absolute, `~/`,
+ * `$HOME`, `${HOME}`, globs; a sibling sharing a prefix such as
+ * `records-old` is not a match), applied to each store in turn.
+ */
+export function findStoreToolUse(
+  event: unknown,
+  stores: readonly StoreNeedles[],
+  home: string = homedir(),
+): { toolName: string; store: RunnerStore } | null {
+  for (const { store, needles } of stores) {
+    const hit = findHoldoutToolUse(event, needles, home);
+    if (hit) return { ...hit, store };
   }
   return null;
 }

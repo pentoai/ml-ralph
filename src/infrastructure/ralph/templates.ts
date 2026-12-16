@@ -893,7 +893,7 @@ The runner promotes the candidate only if all of these hold:
 - the independent verifier approves the diff against the incumbent (or against the starting commit for the first candidate);
 - its mean beats the incumbent's mean in the contract's \`direction\` by more than the larger of the two seed stds. The first candidate is compared with \`baseline_score\`.
 
-Either way the runner logs a \`promotion\` event and your next prompt tells you the verdict and one line of reason. When the verifier rejects, that line is only a code (\`checks_failed\` or \`verifier_error\`): which check failed is not shared, so fix the candidate by re-checking it against every rubric and the contract, not by guessing at the verifier. Never write \`promotion\` or \`eval\` events yourself. The runner keeps the incumbent, the baseline commit, every eval's scores and the verifier's per-check results outside the project; never look for them or write there.
+Either way the runner logs a \`promotion\` event and your next prompt tells you the verdict and one line of reason. When the verifier rejects, that line is only a code (\`checks_failed\` or \`verifier_error\`): which check failed is not shared, so fix the candidate by re-checking it against every rubric and the contract, not by guessing at the verifier. Never write \`promotion\` or \`eval\` events yourself. The runner keeps the incumbent, the baseline commit, every eval's scores and the verifier's per-check results outside the project; never look for them or write there. A tool call that names that directory ends the run (\`records_access\`), like one that names the holdout.
 
 **Nothing you output ends the run.** The runner decides when it is over.
 
@@ -1454,6 +1454,16 @@ interface HoldoutAccessEvent extends BaseEvent {
   iteration: number;
 }
 
+/** Written by the runner (never the agent) when a tool call named the runner's records, locks or runs store; the run ends with reason records_access */
+interface RecordsAccessEvent extends BaseEvent {
+  type: "records_access";
+  /** Name of the tool whose input named the store (never the input itself) */
+  tool: string;
+  /** Which store: never the path */
+  store: "records" | "locks" | "runs";
+  iteration: number;
+}
+
 /** Written by the runner (never the agent) when a worker's claude process failed (--workers 2); the other worker carries on */
 interface WorkerCrashedEvent extends BaseEvent {
   type: "worker_crashed";
@@ -1635,6 +1645,7 @@ export type RalphEvent =
   | ReportFailedEvent
   | AblationEvent
   | HoldoutAccessEvent
+  | RecordsAccessEvent
   | WorkerCrashedEvent
   | WorktreesCleanedEvent
   | LockedEvalChangedEvent
