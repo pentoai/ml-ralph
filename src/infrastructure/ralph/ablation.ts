@@ -5,7 +5,7 @@
  * working tree (every revert happens in a throwaway git worktree).
  */
 
-import { lstat, readdir, realpath, rm, unlink } from "node:fs/promises";
+import { realpath, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { readConfigCount } from "./config-count.ts";
 import { readLockedEval, scoreCandidate } from "./eval-command.ts";
@@ -16,7 +16,7 @@ import {
   commandWrapper,
   sandboxProjectPath,
 } from "./sandbox.ts";
-import { linkUntracked } from "./snapshot.ts";
+import { ignorePattern, linkUntracked, unlinkLinks } from "./snapshot.ts";
 
 const DEFAULT_MAX_ABLATIONS = 5;
 const ABLATION_DIR = ".ml-ralph/ablation";
@@ -189,13 +189,13 @@ export async function runAblations(
     return { state: "ran", rows };
   }
 
-  // The project's untracked top-level entries (data, a virtualenv), linked
+  // The project's untracked entries (data, a virtualenv), linked
   // exactly as the promotion gate's checkout links them. Linked once at
   // ralph/best, before any revert, so a tracked file a revert removes is never
   // linked back in from the project; each ablation's clean keeps the links.
-  let linked: string[] = [];
+  const linked: string[] = [];
   try {
-    linked = await linkedEntries(o.projectPath, dir);
+    await linkUntracked(o.projectPath, dir, (path) => linked.push(path));
     for (const [i, sha] of commits.entries()) {
       if (i >= o.maxAblations) {
         await push({ sha, status: "skipped", reason: "cap" });
@@ -211,12 +211,8 @@ export async function runAblations(
       );
     }
   } finally {
-    // Unlink first, so removing the worktree can never reach a link's target
-    for (const name of linked) {
-      await unlink(join(dir, name)).catch(() => {
-        // Already gone; worktree removal below takes the rest
-      });
-    }
+    // Unlink first, also after linking failed partway, so removing the worktree can never reach a link's target
+    await unlinkLinks(dir);
     await runGit(projectAbs, ["worktree", "remove", "--force", dir]);
     await rm(dir, { recursive: true, force: true }).catch(() => {
       // Cleanup is best effort: the next phase removes the directory before reuse
@@ -224,19 +220,6 @@ export async function runAblations(
     await runGit(projectAbs, ["worktree", "prune"]);
   }
   return { state: "ran", rows };
-}
-
-/** Run `linkUntracked` on the worktree and return the names it linked */
-async function linkedEntries(projectPath: string, dir: string) {
-  const before = new Set(await readdir(dir));
-  await linkUntracked(projectPath, dir);
-  const names: string[] = [];
-  for (const name of await readdir(dir)) {
-    if (before.has(name)) continue;
-    const stat = await lstat(join(dir, name)).catch(() => null);
-    if (stat?.isSymbolicLink()) names.push(name);
-  }
-  return names.sort();
 }
 
 const oneLine = (text: string) => {
@@ -259,10 +242,7 @@ async function ablateOne(
     await runGit(dir, [
       "clean",
       "-fdx",
-      ...linked.flatMap((name) => [
-        "-e",
-        `/${name.replace(/[\\*?[\]]/g, "\\$&")}`,
-      ]),
+      ...linked.flatMap((path) => ["-e", ignorePattern(path)]),
     ]);
     const revert = await runGit(dir, [
       ...NO_HOOKS,

@@ -5,8 +5,9 @@
  * Needs git and python on PATH.
  */
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { lstatSync, readdirSync, readlinkSync } from "node:fs";
+import * as fsPromises from "node:fs/promises";
 import {
   chmod,
   lstat,
@@ -511,7 +512,7 @@ describe("claim audit of the Ablations table", () => {
   });
 });
 
-describe("untracked top-level entries in the ablation worktree", () => {
+describe("untracked entries in the ablation worktree", () => {
   let outside: string;
   afterEach(async () => {
     if (outside) await rm(outside, { recursive: true, force: true });
@@ -623,6 +624,84 @@ describe("untracked top-level entries in the ablation worktree", () => {
     expect(
       await readdir(join(dir, ".ml-ralph/ablation")).catch(() => []),
     ).toEqual([]);
+    expect((await git("worktree", "list")).split("\n")).toHaveLength(1);
+    expect(await targets()).toEqual(intact);
+  });
+
+  /** Track data/ through a .gitkeep, so data/w.txt is an ignored file inside a tracked directory */
+  async function trackData() {
+    await Bun.write(join(dir, "data/.gitkeep"), "");
+    await git("add", "-f", "data/.gitkeep");
+    await git("commit", "-m", "track data/");
+  }
+
+  test("a candidate that reads an untracked file inside a tracked directory scores, in every ablation", async () => {
+    await setup({ success: 1.0, evaluate: DATA_EVALUATE });
+    await untrackedFixture();
+    await trackData();
+    await runWith([
+      ["a.txt", "0.1"],
+      ["b.txt", "0.2"],
+    ]);
+    const log = await events("ablation");
+    // The second ablation runs after a second `git clean -fdx`
+    expect(log.map((e) => e.status)).toEqual(["ok", "ok"]);
+    expect(log[0].mean).toBeCloseTo(2.7);
+    expect(log[1].mean).toBeCloseTo(2.6);
+    expect(await targets()).toEqual(intact);
+  });
+
+  test("when linking fails partway, the links made so far are gone before the worktree is removed", async () => {
+    await setup({ success: 1.0, evaluate: DATA_EVALUATE });
+    await untrackedFixture();
+    await trackData();
+    await runWith([["a.txt", "0.1"]]);
+    const worktree = join(await realpath(dir), ".ml-ralph/ablation/partial");
+    const linksNow = () =>
+      readdirSync(worktree, { recursive: true, withFileTypes: true })
+        .filter((e) => e.isSymbolicLink())
+        .map((e) => join(e.parentPath, e.name));
+
+    const realSymlink = fsPromises.symlink;
+    let calls = 0;
+    let beforeFailure: string[] = [];
+    const symlinkSpy = spyOn(fsPromises, "symlink").mockImplementation(
+      async (...args) => {
+        // One nested and three top-level links: the last one fails
+        if (++calls < 4) return realSymlink(...args);
+        beforeFailure = linksNow();
+        throw new Error("ENOSPC: no space left on device");
+      },
+    );
+    const realSpawn = Bun.spawn;
+    let atRemoval: string[] | null = null;
+    const spawnSpy = spyOn(Bun, "spawn").mockImplementation(((
+      argv: string[],
+      ...rest: unknown[]
+    ) => {
+      if (argv[1] === "worktree" && argv[2] === "remove") {
+        atRemoval = linksNow();
+      }
+      return (realSpawn as (...a: unknown[]) => unknown)(argv, ...rest);
+    }) as typeof Bun.spawn);
+    try {
+      await expect(
+        runAblations({
+          projectPath: dir,
+          runId: "partial",
+          maxAblations: 5,
+          stopReason: () => null,
+          onRow: async () => undefined,
+        }),
+      ).rejects.toThrow("ENOSPC");
+    } finally {
+      symlinkSpy.mockRestore();
+      spawnSpy.mockRestore();
+    }
+    expect(beforeFailure).toHaveLength(3);
+    // The worktree was still there when git was asked to remove it, with no link left in it
+    expect(atRemoval as string[] | null).toEqual([]);
+    expect(await lstat(worktree).catch(() => null)).toBeNull();
     expect((await git("worktree", "list")).split("\n")).toHaveLength(1);
     expect(await targets()).toEqual(intact);
   });

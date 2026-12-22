@@ -10,6 +10,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  readlink,
   realpath,
   rm,
   writeFile,
@@ -182,6 +183,41 @@ describe("git worktrees", () => {
     expect(await git(wt.dir, "rev-parse", "--abbrev-ref", "HEAD")).toBe(
       wt.branch,
     );
+  });
+
+  test("an untracked file inside a tracked directory is linked, kept out of commits, and survives cleanup", async () => {
+    await writeFile(join(dir, "data/.gitkeep"), "");
+    await git(dir, "add", "data/.gitkeep");
+    await git(dir, "commit", "-q", "-m", "track data/");
+    // A name with glob characters must be excluded literally
+    await writeFile(join(dir, "data/part [1].csv"), "c,d\n");
+    const wts = [
+      await createWorktree(dir, 1, { runId: "r1", conclusions: "" }),
+      await createWorktree(dir, 2, { runId: "r1", conclusions: "" }),
+    ];
+    for (const wt of wts) {
+      expect((await lstat(join(wt.dir, "data"))).isSymbolicLink()).toBe(false);
+      expect(await readlink(join(wt.dir, "data/train.csv"))).toBe(
+        join(dir, "data/train.csv"),
+      );
+      expect(await readFile(join(wt.dir, "data/train.csv"), "utf8")).toBe(
+        "a,b\n",
+      );
+      const proc = Bun.spawn(["git", "status", "--porcelain"], {
+        cwd: wt.dir,
+        env: { ...process.env, ...wt.env },
+        stdout: "pipe",
+      });
+      expect(await new Response(proc.stdout).text()).toBe("");
+    }
+    await removeWorktrees(dir, wts);
+    expect(await readdir(join(dir, ".ml-ralph/worktrees"))).toEqual([]);
+    expect((await readdir(join(dir, "data"))).sort()).toEqual([
+      ".gitkeep",
+      "part [1].csv",
+      "train.csv",
+    ]);
+    expect(await readFile(join(dir, "data/train.csv"), "utf8")).toBe("a,b\n");
   });
 
   test("the CLI tools find the real project from inside a worktree", async () => {
