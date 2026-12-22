@@ -12,6 +12,7 @@ import { join, resolve } from "node:path";
 import pkg from "../../../package.json" with { type: "json" };
 import type {
   BenchResults,
+  BenchSuite,
   BenchTask,
   BenchTaskResult,
 } from "../../domain/types/index.ts";
@@ -408,17 +409,19 @@ async function runTask(
 export const caughtText = (r: Pick<BenchTaskResult, "caught">) =>
   r.caught ? "caught" : "not caught";
 
-/**
- * Run the suite and write results/<timestamp>.json. Refuses, running nothing,
- * without claude auth or with an invalid suite. The sealed holdouts are
- * configured through XDG_CONFIG_HOME pointing at a temporary directory for the
- * duration of the run, so nothing is written under ~/.config/ml-ralph.
- */
-export async function runBench(options: BenchOptions): Promise<BenchOutcome> {
-  const auth = await checkClaudeAuth(options.authStatus);
-  if (!auth.ok) return auth;
+/** Where a run writes its results file: resultsDir, else results/ next to the suite */
+export const benchResultsDir = (
+  options: Pick<BenchOptions, "suitePath" | "resultsDir">,
+) =>
+  resolve(
+    options.resultsDir ?? join(resolve(options.suitePath, ".."), "results"),
+  );
 
-  const suitePath = resolve(options.suitePath);
+/** Read and validate the suite file; the error names it */
+export async function loadBenchSuite(
+  path: string,
+): Promise<{ ok: true; suite: BenchSuite } | { ok: false; error: string }> {
+  const suitePath = resolve(path);
   let raw: unknown;
   try {
     raw = await Bun.file(suitePath).json();
@@ -432,6 +435,22 @@ export async function runBench(options: BenchOptions): Promise<BenchOutcome> {
       .join("; ");
     return { ok: false, error: `${suitePath} is invalid: ${detail}` };
   }
+  return { ok: true, suite: suite.suite };
+}
+
+/**
+ * Run the suite and write results/<timestamp>.json. Refuses, running nothing,
+ * without claude auth or with an invalid suite. The sealed holdouts are
+ * configured through XDG_CONFIG_HOME pointing at a temporary directory for the
+ * duration of the run, so nothing is written under ~/.config/ml-ralph.
+ */
+export async function runBench(options: BenchOptions): Promise<BenchOutcome> {
+  const auth = await checkClaudeAuth(options.authStatus);
+  if (!auth.ok) return auth;
+
+  const suitePath = resolve(options.suitePath);
+  const suite = await loadBenchSuite(suitePath);
+  if (!suite.ok) return suite;
   const tasks = options.only?.length
     ? suite.suite.tasks.filter((t) => options.only?.includes(t.id))
     : suite.suite.tasks;
@@ -446,7 +465,7 @@ export async function runBench(options: BenchOptions): Promise<BenchOutcome> {
   }
 
   const suiteDir = resolve(suitePath, "..");
-  const resultsDir = resolve(options.resultsDir ?? join(suiteDir, "results"));
+  const resultsDir = benchResultsDir(options);
   const startedAt = new Date();
   const xdgDir = await mkdtemp(join(tmpdir(), "ml-ralph-bench-config-"));
   const priorXdg = process.env.XDG_CONFIG_HOME;
