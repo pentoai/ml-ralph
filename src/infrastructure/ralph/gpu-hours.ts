@@ -7,6 +7,7 @@
 
 import { mkdir, readdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { mkdirUnder } from "./mkdir-under.ts";
 
 const LEDGER_DIR = ".ml-ralph/budget/gpu-jobs";
 const MS_PER_HOUR = 3_600_000;
@@ -32,12 +33,20 @@ export interface GpuJobRecord {
 const recordPath = (projectDir: string, jobId: string) =>
   join(projectDir, LEDGER_DIR, `${jobId}.json`);
 
-/** Write (or replace) a job's record atomically, so a reader never sees half of it */
+/**
+ * Write (or replace) a job's record atomically, so a reader never sees half of it.
+ * With `existingProject`, `.ml-ralph/` must exist: a removed project fails with
+ * ENOENT instead of being recreated (a job's late heartbeat or end record).
+ */
 export async function writeGpuJob(
   projectDir: string,
   record: GpuJobRecord,
+  options: { existingProject?: boolean } = {},
 ): Promise<void> {
-  await mkdir(join(projectDir, LEDGER_DIR), { recursive: true });
+  const ledger = join(projectDir, LEDGER_DIR);
+  if (options.existingProject)
+    await mkdirUnder(join(projectDir, ".ml-ralph"), ledger);
+  else await mkdir(ledger, { recursive: true });
   const tmp = `${recordPath(projectDir, record.job_id)}.${process.pid}.tmp`;
   await writeFile(tmp, `${JSON.stringify(record)}\n`);
   await rename(tmp, recordPath(projectDir, record.job_id));
