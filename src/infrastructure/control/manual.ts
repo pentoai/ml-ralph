@@ -219,8 +219,9 @@ ml-ralph init [name] [path]      create .ml-ralph/
 ml-ralph status [--json]         run state, setup checklist, next step
 ml-ralph approve                 mark the PRD approved
 ml-ralph holdout set <path>      point the project at its sealed holdout   [set_holdout]
-ml-ralph start [--max-iterations N] [--workers 1|2] [--sandbox docker]
-ml-ralph continue [--max-iterations N]  start the last run again: same workers and sandbox, the iterations it had left
+ml-ralph start [--max-iterations N] [--workers 1|2] [--sandbox docker] [--agent claude|codex|pi|opencode|cursor]
+                                 --agent claude,codex: codex takes over while claude is at its usage limit
+ml-ralph continue [--max-iterations N]  start the last run again: same workers, sandbox and agent, the iterations it had left
 ml-ralph stop                    stop the run and write the report
 ml-ralph hint "<text>"           guidance for the next iteration (or the next run)
 ml-ralph results [--json]        verified scores and promotions

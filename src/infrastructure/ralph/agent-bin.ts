@@ -15,7 +15,8 @@ import { chmod, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
-const CLI_ENTRY = join(import.meta.dir, "../../index.tsx");
+/** This installation's own CLI */
+export const CLI_ENTRY = join(import.meta.dir, "../../index.tsx");
 
 const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
 

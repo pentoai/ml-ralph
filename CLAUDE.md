@@ -30,6 +30,8 @@ Use `bun test` to run tests.
 
 End-to-end check of operating a run from outside (the real CLI and the real MCP server driving a background run, with a stub `claude` on PATH): `bun test tests/control.e2e.test.ts` (needs git and python). It covers the setup checklist, `approve`, `start`, `hint`, the pause on a changed eval file and `contract relock`, `stop`, `results`, `report` and the MCP tools, resources and prompts, through the v2 SDK client as both a 2026-07-28 and a 2025-era client.
 
+End-to-end check of `--agent` with ACP agents (a stub ACP agent, `tests/fixtures/stub-acp.ts`): `bun test tests/acp.e2e.test.ts` (needs git).
+
 End-to-end check of `--workers 2` with a stub `claude` on PATH: `bun test tests/workers.e2e.test.ts` (needs git and python).
 
 End-to-end check of eval/git behaviour with the real CLI: `bun test tests/eval-git.e2e.test.ts` (needs git and python). It runs `bun src/index.tsx eval` in temp projects and covers the recorded SHA, the dirty-tree refusal, the non-git warning, and `ralph/best` tagging / `tag_failed` through the promotion gate (verifier stubbed; git is real).

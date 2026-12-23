@@ -1,21 +1,18 @@
 /**
  * Pre-compute critique: before `ml-ralph job start` runs a job whose estimate
- * exceeds `critique_threshold_minutes`, a short read-only `claude -p` session
- * checks the job's hypothesis against conclusions.md and kanban.json.
+ * exceeds `critique_threshold_minutes`, a short read-only session
+ * (`review.ts`) checks the job's hypothesis against conclusions.md and kanban.json.
  */
 
 import { appendFileSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { AGENTS_ENV, parseAgents } from "./agent.ts";
 import { appendValidatedEvent } from "./log-command.ts";
+import { runReview } from "./review.ts";
 import type { CritiqueVerdictEvent } from "./templates.ts";
-import {
-  buildVerifierArgs,
-  extractCost,
-  extractResultText,
-  runClaude,
-} from "./verifier.ts";
+import { extractCost, extractResultText } from "./verifier.ts";
 
 const CRITIQUE_TIMEOUT_MS = 120_000;
 const KILL_GRACE_MS = 5000;
@@ -241,13 +238,16 @@ export async function critiqueJob(
     });
     // Neutral cwd: the project's CLAUDE.md and .claude/ must not be discovered
     sandboxDir = await mkdtemp(`${tmpdir()}/ml-ralph-critique-`);
-    const raw = await runClaude(
-      buildVerifierArgs(undefined, options.claudeBin, absolute),
+    const agents = parseAgents(process.env[AGENTS_ENV]);
+    const raw = await runReview({
+      ...(agents.ok ? { agents: agents.agents } : {}),
       prompt,
-      sandboxDir,
-      options.timeoutMs ?? CRITIQUE_TIMEOUT_MS,
-      KILL_GRACE_MS,
-    );
+      projectPath: absolute,
+      cwd: sandboxDir,
+      claudeBin: options.claudeBin,
+      timeoutMs: options.timeoutMs ?? CRITIQUE_TIMEOUT_MS,
+      killGraceMs: KILL_GRACE_MS,
+    });
     const costUsd = raw.timedOut ? undefined : extractCost(raw.stdout);
     const parsed =
       raw.timedOut || raw.exitCode !== 0

@@ -10,7 +10,15 @@ import {
   readMaxAblations,
   runAblationPhase,
 } from "./ablation.ts";
+import {
+  AGENTS_ENV,
+  agentProcess,
+  DEFAULT_AGENT,
+  noCostReason,
+} from "./agent.ts";
 import { agentBinDir, pathWithBin } from "./agent-bin.ts";
+import { type AgentFailure, exitError } from "./agent-failure.ts";
+import { AgentPool } from "./agent-pool.ts";
 import { stopBackground } from "./background.ts";
 import {
   type BudgetCaps,
@@ -100,13 +108,8 @@ import {
   sandboxProjectPath,
 } from "./sandbox.ts";
 import { FORWARD_DIR, startForwarder } from "./sandbox-forward.ts";
-import {
-  isUsageLimit,
-  UsageLimitError,
-  usageLimitResetAt,
-  waitUntil,
-} from "./usage-limit.ts";
-import { verifyCandidate } from "./verifier.ts";
+import { isUsageLimit, UsageLimitError, waitUntil } from "./usage-limit.ts";
+import { type VerifyCandidateOptions, verifyCandidate } from "./verifier.ts";
 import { takeIgnoredLegacyVerifier } from "./verifier-records.ts";
 import {
   checkWorktreeSupport,
@@ -138,6 +141,8 @@ const MAX_TIMER_MS = 2_147_483_647;
 export interface RunnerConfig {
   projectPath: string;
   maxIterations?: number;
+  /** The agents to run, in order (default claude): the next one only while one is at its usage limit */
+  agents?: string[];
   /** Iteration loops to run, each in its own git worktree, sharing one budget (1 or 2; default 1) */
   workers?: number;
   /** "docker": claude runs in a container that mounts only the project (default: config.json `sandbox`, else host) */
@@ -162,7 +167,7 @@ export interface RunnerConfig {
   promotionDeps?: Partial<PromotionDeps>;
   /** Replaces the holdout lookup and scoring of the completion gate (tests); its verifier is promotionDeps.verify */
   completionDeps?: Partial<CompletionDeps>;
-  /** How often a worker waiting out a Claude usage limit checks for a stop or the budget (default 15 s; tests) */
+  /** How often a worker waiting out a usage limit checks for a stop or the budget (default 15 s; tests) */
   usageLimitPollMs?: number;
   /** When to retry after a usage-limit message (default: a minute after the reset it states; tests) */
   usageLimitResetAt?: (message: string) => number;
@@ -229,8 +234,12 @@ interface WorkerCtx {
   feedback: string[];
   /** False once its claude process failed; the other worker carries on */
   alive: boolean;
+  /** The agent its current iteration runs on */
+  agent: string;
   /** The usage-limit message its claude printed in this iteration, if any */
   usageLimit: string | null;
+  /** The failure its ACP agent reported in this iteration, if any */
+  failure: AgentFailure | null;
 }
 
 /** What a worker's iteration hands back for judging */
@@ -261,7 +270,9 @@ const newWorker = (
   iterationCost: null,
   feedback: [],
   alive: true,
+  agent: DEFAULT_AGENT,
   usageLimit: null,
+  failure: null,
 });
 
 const BASE_PROMPT = `Read .ml-ralph/RALPH.md for instructions.
@@ -276,6 +287,7 @@ Only the runner decides whether a candidate is promoted, and only the runner end
 
 export class RalphRunner {
   private config: RunnerConfig & { maxIterations: number };
+  private agents: AgentPool;
   private running = false;
   /** The run's loops, in worker order; empty until start() */
   private workers: WorkerCtx[] = [];
@@ -329,6 +341,7 @@ export class RalphRunner {
 
   constructor(config: RunnerConfig) {
     this.config = { ...config, maxIterations: config.maxIterations ?? 10 };
+    this.agents = new AgentPool(config.agents);
   }
 
   /**
@@ -692,14 +705,15 @@ export class RalphRunner {
     const startedAt = new Date().toISOString();
     const windowStart = this.wakes.windowStart(w, startedAt);
     let result: string | null = null;
+    w.agent = this.agents.next().agent;
     while (result === null) {
       try {
         result = await this.runIteration(prompt, w);
       } catch (error) {
         await this.recordBudget(w);
         if (error instanceof UsageLimitError && this.running) {
-          // Not a crash: the account is out of usage until the reset, then the same iteration runs again
-          await this.waitForUsageReset(w, error);
+          // Not a crash: the same iteration runs again, on the next agent or once the limit resets
+          await this.usageLimited(w, error);
           if (this.budgetStop) result = "";
           if (this.running) continue;
         }
@@ -732,20 +746,35 @@ export class RalphRunner {
     );
   }
 
-  /** Wait until a usage limit resets; a stop or an exhausted budget cuts the wait short */
-  private async waitForUsageReset(
+  /**
+   * A worker's agent is at its usage limit: hand the worker the next agent, or
+   * with none left wait until the first one resets. A stop or an exhausted
+   * budget cuts the wait short.
+   */
+  private async usageLimited(
     w: WorkerCtx,
     error: UsageLimitError,
   ): Promise<void> {
-    const until = new Date(error.resetAt).toISOString();
+    this.agents.limit(w.agent, error.resetAt);
+    const { agent, resetAt } = this.agents.next();
+    w.agent = agent;
+    if (resetAt === undefined) {
+      this.config.onOutput?.({
+        type: "text",
+        content: `${error.detail} - iteration ${this.currentIteration} runs again on ${agent}`,
+        ...workerTag(w),
+      });
+      return;
+    }
+    const until = new Date(resetAt).toISOString();
     this.config.onOutput?.({
       type: "text",
       content: `${error.detail} - waiting until ${until.slice(0, 16).replace("T", " ")} UTC, then iteration ${this.currentIteration} runs again`,
       ...workerTag(w),
     });
-    this.config.onUsageLimit?.(error.resetAt);
+    this.config.onUsageLimit?.(resetAt);
     await waitUntil(
-      error.resetAt,
+      resetAt,
       this.config.usageLimitPollMs ?? BUDGET_TICK_MS,
       () => {
         const hit = exhaustedCap(this.budgetNow());
@@ -938,6 +967,7 @@ export class RalphRunner {
         projectPath: this.config.projectPath,
         runId: this.budgetRunId,
         endReason,
+        agents: this.agents.agents,
         ablation: endReason === "run_complete" ? this.ablation : undefined,
       });
     } catch (error) {
@@ -1034,8 +1064,7 @@ export class RalphRunner {
           type: "budget_warning",
           run_id: this.budgetRunId,
           iteration: this.currentIteration,
-          reason:
-            "no result event with total_cost_usd; this iteration counted as $0",
+          reason: noCostReason(w.agent),
         },
         w,
       );
@@ -1195,7 +1224,7 @@ export class RalphRunner {
           gitPath: w.dir,
           ...(w.tagged ? { worker: w.id } : {}),
         },
-        this.config.promotionDeps,
+        { ...this.config.promotionDeps, verify: this.verify },
       );
       w.feedback.push(decision.feedback);
       if (decision.costUsd) await this.addVerifierCost(decision.costUsd, w);
@@ -1305,10 +1334,9 @@ export class RalphRunner {
         );
       }
 
-      const verify = this.config.promotionDeps?.verify ?? verifyCandidate;
       let verdict: Awaited<ReturnType<typeof verifyCandidate>>;
       try {
-        verdict = await verify({
+        verdict = await this.verify({
           projectPath: this.config.projectPath,
           hypothesis: p.hypothesis,
           candidateRef: p.candidateRef,
@@ -1381,6 +1409,13 @@ export class RalphRunner {
       return await blocked("completion_error", errorText(error));
     }
   }
+
+  /** The independent verifier, on the run's agents */
+  private verify = (options: VerifyCandidateOptions) =>
+    (this.config.promotionDeps?.verify ?? verifyCandidate)({
+      ...options,
+      agents: this.agents.order(),
+    });
 
   private async logCompletion(
     event: Record<string, unknown>,
@@ -1650,6 +1685,7 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
       ? `${this.currentIteration}-w${w.id}`
       : String(this.currentIteration);
     w.usageLimit = null;
+    w.failure = null;
     // Inject an initial log event so the TUI shows something immediately
     await resetExperimentCount(this.config.projectPath, iterationId);
     await this.appendLogEvent(
@@ -1661,20 +1697,13 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
       w,
     );
 
-    const cmd = [
-      "claude",
-      "--dangerously-skip-permissions",
-      "--verbose",
-      "-p",
-      prompt,
-      "--output-format",
-      "stream-json",
-    ];
+    const { cmd, stdin } = agentProcess(w.agent, prompt);
 
     // The agent's environment never carries the holdout path, even if the user exported it
     const { [HOLDOUT_PATH_ENV]: _holdout, ...agentEnv } = process.env;
     const iterationEnv: Record<string, string> = {
       [ITERATION_ENV]: iterationId,
+      [AGENTS_ENV]: this.agents.order().join(","),
       // Tags the events the agent's `ml-ralph log`, `eval` and `job` calls write
       ...(w.tagged ? { [WORKER_ENV]: String(w.id) } : {}),
       ...w.env,
@@ -1736,6 +1765,7 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
       proc = Bun.spawn(spawnCmd, {
         cwd: w.dir,
         detached: true,
+        stdin: stdin === null ? "ignore" : new Blob([stdin]),
         stdout: "pipe",
         stderr: "pipe",
         env: spawnEnv,
@@ -1851,17 +1881,16 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
       } catch {
         // Ignore stderr read errors
       }
-      const limit =
-        w.usageLimit ?? (isUsageLimit(stderrText) ? stderrText : null);
-      if (limit) {
-        const resetAt = (this.config.usageLimitResetAt ?? usageLimitResetAt)(
-          limit,
-        );
-        throw new UsageLimitError(resetAt, oneLine(limit));
-      }
-      const errorDetail =
-        stderrText.trim().slice(-500) || `exit code ${exitCode}`;
-      throw new Error(`Claude process failed: ${errorDetail}`);
+      throw exitError(
+        {
+          agent: w.agent,
+          exitCode,
+          stderr: stderrText,
+          failure: w.failure,
+          usageLimit: w.usageLimit,
+        },
+        this.config.usageLimitResetAt,
+      );
     }
 
     return fullResult;
@@ -1882,6 +1911,7 @@ The conclusions below merge both workers' conclusions.md, each under a [worker N
       this.storeNeedles,
     );
     w.lastToolCall = parsed.lastToolCall;
+    if (parsed.failure) w.failure = parsed.failure;
     for (const output of parsed.outputs) {
       this.config.onOutput?.(w.tagged ? { ...output, worker: w.id } : output);
       if (output.type === "text" && isUsageLimit(String(output.content))) {

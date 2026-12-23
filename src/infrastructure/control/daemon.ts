@@ -8,6 +8,7 @@
  * commands, so any of them can come and go while the run carries on.
  */
 
+import { DEFAULT_AGENT } from "../ralph/agent.ts";
 import { describeEvalChanges } from "../ralph/eval-lock.ts";
 import { readActiveJobs } from "../ralph/jobs.ts";
 import {
@@ -32,6 +33,8 @@ export interface DaemonOptions {
   maxIterations: number;
   workers?: number;
   sandbox?: "docker" | "none";
+  /** The agents to run, in order (default claude) */
+  agents?: string[];
   /** Extra runner settings (tests: stubbed verifier, docker binary) */
   runner?: Partial<RunnerConfig>;
   /** How often queued commands are applied (tests) */
@@ -56,6 +59,7 @@ export async function runDaemon(options: DaemonOptions): Promise<RunState> {
     max_iterations: options.maxIterations,
     workers: options.workers ?? 1,
     sandbox: options.sandbox ?? "config",
+    agent: (options.agents ?? [DEFAULT_AGENT]).join(","),
     pending_hints: 0,
   };
 
@@ -92,6 +96,7 @@ export async function runDaemon(options: DaemonOptions): Promise<RunState> {
     maxIterations: options.maxIterations,
     workers: options.workers,
     sandbox: options.sandbox,
+    agents: options.agents,
     onOutput: (event) => {
       outputs = outputs
         .then(() => appendOutput(projectPath, event, env))

@@ -9,6 +9,7 @@ import { closeSync, openSync } from "node:fs";
 import { mkdir, readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { TrainingJob } from "../../domain/types/index.ts";
+import { checkAgents, DEFAULT_AGENT, parseAgents } from "../ralph/agent.ts";
 import {
   type BudgetStatus,
   headerBudget,
@@ -96,6 +97,8 @@ export interface StartOptions {
   maxIterations?: number;
   workers?: number;
   sandbox?: "docker" | "none";
+  /** The agents to run, in order, comma separated (default claude) */
+  agent?: string;
   env?: Env;
   /** How long to watch the new run for an immediate failure */
   settleMs?: number;
@@ -118,7 +121,10 @@ export async function startRun(
   const workers = parseWorkers(String(options.workers ?? 1));
   if (!workers.ok) return { ok: false, error: workers.error };
 
-  const setup = await checkSetup(projectPath, { env });
+  const agents = parseAgents(options.agent);
+  if (!agents.ok) return agents;
+
+  const setup = await checkSetup(projectPath, { env, agents: agents.agents });
   if (!setup.ready) {
     const missing = setup.checks
       .filter((c) => c.status === "missing")
@@ -137,6 +143,13 @@ export async function startRun(
     };
   }
 
+  const refused = await checkAgents(agents.agents, {
+    projectPath,
+    env,
+    ...(options.sandbox ? { sandbox: options.sandbox } : {}),
+  });
+  if (refused) return { ok: false, error: refused };
+
   const dir = await runDir(projectPath, env);
   await mkdir(dir, { recursive: true });
   const logFd = openSync(daemonLogPath(dir), "a");
@@ -152,6 +165,8 @@ export async function startRun(
         String(maxIterations),
         "--workers",
         String(workers.workers),
+        "--agent",
+        agents.agents.join(","),
         ...(options.sandbox ? ["--sandbox", options.sandbox] : []),
       ],
       {
@@ -292,6 +307,8 @@ interface RunView {
   iteration: number;
   max_iterations?: number;
   workers?: number;
+  /** The agents the run uses, in order, comma separated */
+  agent?: string;
   started_at?: string;
   ended_at?: string;
   end_reason?: RunState["end_reason"];
@@ -344,6 +361,7 @@ function viewRun(state: RunState | null): RunView {
     iteration: state.iteration,
     max_iterations: state.max_iterations,
     workers: state.workers,
+    agent: state.agent ?? DEFAULT_AGENT,
     started_at: state.started_at,
     ...(state.ended_at ? { ended_at: state.ended_at } : {}),
     ...(state.end_reason ? { end_reason: state.end_reason } : {}),
@@ -394,8 +412,13 @@ export async function getStatus(
   projectPath: string,
   env: Env = process.env,
 ): Promise<StatusReport> {
-  const setup = await checkSetup(projectPath, { env });
   const state = await readRunState(projectPath, env);
+  // The checklist is for the agents the last run used: a machine without claude can still be ready
+  const agents = parseAgents(state?.agent);
+  const setup = await checkSetup(projectPath, {
+    env,
+    ...(agents.ok ? { agents: agents.agents } : {}),
+  });
   const run = viewRun(state);
   const live = run.state !== "idle" && run.state !== "ended";
 
@@ -419,7 +442,7 @@ export async function getStatus(
   if (run.state === "paused") {
     next = `the run is paused: a locked eval file changed (${run.contract_change?.changes ?? "unknown"}); answer with \`ml-ralph contract relock\` or \`ml-ralph contract stop\``;
   } else if (live && run.waiting_until) {
-    next = `the Claude account hit its usage limit: the run waits until ${utcMinute(run.waiting_until)} and then carries on by itself`;
+    next = `the run hit its usage limit (agent ${run.agent}): it waits until ${utcMinute(run.waiting_until)} and then carries on by itself`;
   } else if (live) {
     next = "the run is active: watch `ml-ralph results`, or send a hint";
   } else if (!setup.ready) {

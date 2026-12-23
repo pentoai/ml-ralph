@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { LOG_EVENT_SCHEMAS } from "../../domain/validation/log-event.ts";
+import { buildVerifierArgs } from "./review.ts";
 import {
-  buildVerifierArgs,
   formatVerdictForAgent,
   parseVerdict,
   verdictReason,
