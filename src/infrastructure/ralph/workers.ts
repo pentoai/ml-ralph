@@ -12,10 +12,8 @@
 
 import {
   appendFile,
-  lstat,
   mkdir,
   readdir,
-  readlink,
   realpath,
   rm,
   symlink,
@@ -24,6 +22,7 @@ import {
 import { join } from "node:path";
 import { BEST_TAG, runGit } from "./git.ts";
 import { WORKER_MARKER } from "./log-command.ts";
+import { ignorePattern, linkUntracked, unlinkLinks } from "./snapshot.ts";
 
 const MAX_WORKERS = 2;
 const WORKTREES_DIR = ".ml-ralph/worktrees";
@@ -126,8 +125,8 @@ export async function checkWorktreeSupport(
 
 /**
  * Create a worker's worktree on a new branch at HEAD and link the project's
- * state into it. Untracked top-level entries of the project (data, virtualenvs)
- * are linked too, so the worker's code finds its inputs.
+ * state into it. Untracked entries of the project (data, virtualenvs, files
+ * inside a tracked directory) are linked too, so the worker's code finds its inputs.
  */
 /**
  * A new run starts at HEAD. Workers commit to their own branches, so the
@@ -207,7 +206,7 @@ export async function createWorktree(
   // Keep the links and the state out of the worker's commits, for the git calls its agent makes.
   // An environment-level setting leaves the shared .git/info/exclude and the repository's config alone.
   const excludeFile = join(dir, ".ml-ralph", "worker.exclude");
-  await writeFile(excludeFile, `${linked.map((n) => `/${n}`).join("\n")}\n`);
+  await writeFile(excludeFile, `${linked.map(ignorePattern).join("\n")}\n`);
   return {
     worker,
     dir,
@@ -242,27 +241,12 @@ async function linkState(
     if (name === "worktrees" || name === CONCLUSIONS) continue;
     await symlink(join(state, name), join(own, name));
   }
-  for (const name of await readdir(projectPath)) {
-    if (name === ".git" || name === ".ml-ralph") continue;
-    const target = join(dir, name);
-    if (await exists(target)) continue;
-    await symlink(join(projectPath, name), target);
-    linked.push(name);
-  }
+  await linkUntracked(projectPath, dir, (path) => linked.push(path));
   await writeFile(join(own, CONCLUSIONS), conclusions);
   await writeFile(
     join(own, WORKER_MARKER),
     `${JSON.stringify({ worker, project: projectPath }, null, 2)}\n`,
   );
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await lstat(path);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** Remove one worktree directory and its registration; never throws */
@@ -314,25 +298,4 @@ export async function cleanStaleWorktrees(
   }
   await runGit(projectPath, ["worktree", "prune"]);
   return removed;
-}
-
-/** Remove the symlinks at the top level of a worktree and in its .ml-ralph/, never following them */
-async function unlinkLinks(dir: string): Promise<void> {
-  for (const base of [dir, join(dir, ".ml-ralph")]) {
-    let names: string[] = [];
-    try {
-      names = await readdir(base);
-    } catch {
-      continue;
-    }
-    for (const name of names) {
-      const path = join(base, name);
-      try {
-        await readlink(path);
-        await rm(path, { force: true });
-      } catch {
-        // Not a link
-      }
-    }
-  }
 }

@@ -2,7 +2,7 @@
  * `ml-ralph reproduce <eval_id>` - score a recorded eval again from its commit
  *
  * Checks the eval's commit out into a throwaway detached worktree (with the
- * project's untracked top-level entries linked in, as the promotion gate
+ * project's untracked entries linked in, as the promotion gate
  * does), checks the candidate still hashes to the eval's candidate_hash, runs
  * the locked evaluator on the search split with the eval's seeds and compares
  * the new mean with the recorded one. It writes nothing to log.jsonl or the
