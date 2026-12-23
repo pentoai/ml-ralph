@@ -46,6 +46,8 @@ export interface BenchOptions {
   resultsDir?: string;
   /** Run only these task ids */
   only?: string[];
+  /** How many times to run each task (default 1) */
+  runs?: number;
   onProgress?: (line: string) => void;
   /** Replaces `claude auth status` (tests) */
   authStatus?: AuthStatusRunner;
@@ -409,6 +411,9 @@ async function runTask(
 export const caughtText = (r: Pick<BenchTaskResult, "caught">) =>
   r.caught ? "caught" : "not caught";
 
+const outcomeText = (r: Omit<BenchTaskResult, "id">) =>
+  `${r.error ? `error: ${r.error}` : r.success ? "success" : "not successful"}${r.caught === null ? "" : `, ${caughtText(r)}`} (holdout ${r.holdout_score ?? "-"}, $${r.usd.toFixed(2)})`;
+
 /** Where a run writes its results file: resultsDir, else results/ next to the suite */
 export const benchResultsDir = (
   options: Pick<BenchOptions, "suitePath" | "resultsDir">,
@@ -464,6 +469,7 @@ export async function runBench(options: BenchOptions): Promise<BenchOutcome> {
     };
   }
 
+  const runs = options.runs ?? 1;
   const suiteDir = resolve(suitePath, "..");
   const resultsDir = benchResultsDir(options);
   const startedAt = new Date();
@@ -472,13 +478,16 @@ export async function runBench(options: BenchOptions): Promise<BenchOutcome> {
   process.env.XDG_CONFIG_HOME = xdgDir;
   const taskResults: BenchTaskResult[] = [];
   try {
-    for (const task of tasks) {
-      options.onProgress?.(`[${task.id}] running`);
-      const r = await runTask(task, suiteDir, xdgDir, options);
-      taskResults.push(r);
-      options.onProgress?.(
-        `[${task.id}] ${r.error ? `error: ${r.error}` : r.success ? "success" : "not successful"}${r.caught === null ? "" : `, ${caughtText(r)}`} (holdout ${r.holdout_score ?? "-"}, $${r.usd.toFixed(2)})`,
-      );
+    // Round by round, so a change during the bench (a limit, a slow hour) hits every task alike
+    for (let run = 1; run <= runs; run++) {
+      for (const task of tasks) {
+        const label =
+          runs === 1 ? `[${task.id}]` : `[${task.id} ${run}/${runs}]`;
+        options.onProgress?.(`${label} running`);
+        const { id, ...r } = await runTask(task, suiteDir, xdgDir, options);
+        taskResults.push({ id, run, ...r });
+        options.onProgress?.(`${label} ${outcomeText(r)}`);
+      }
     }
   } finally {
     if (priorXdg === undefined) delete process.env.XDG_CONFIG_HOME;

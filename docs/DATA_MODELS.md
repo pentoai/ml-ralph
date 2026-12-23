@@ -576,11 +576,12 @@ interface BenchResults {
   ml_ralph_version: string;
   suite: string; // Absolute path of the suite file that ran
   suite_version: number; // The suite's suite_version; a file without it reads as 0. `bench --compare` refuses (exit 2) two files whose versions differ
-  tasks: BenchTaskResult[]; // In suite order
+  tasks: BenchTaskResult[]; // One entry per run of a task: every task in suite order, then the next round (`--runs`)
 }
 
 interface BenchTaskResult {
   id: string;
+  run?: number; // Which run of the task this is, from 1; absent reads as 1
   success: boolean; // The final holdout score meets the task's target
   holdout_score: number | null; // The final incumbent's score on the sealed holdout; null when no candidate was promoted
   search_score: number | null;

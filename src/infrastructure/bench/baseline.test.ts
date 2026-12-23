@@ -71,7 +71,13 @@ async function writeBaseline(
 ): Promise<string> {
   const text = JSON.stringify({
     suite_version: suiteVersion,
-    tasks: [{ id: "clean-blobs", success, caught: null, usd: 1 }],
+    tasks: [1, 2, 3, 4, 5].map((run) => ({
+      id: "clean-blobs",
+      run,
+      success,
+      caught: null,
+      usd: 1,
+    })),
   });
   await writeFile(baseline, text);
   return text;
@@ -93,7 +99,12 @@ describe("bench --baseline", () => {
     expect(r.stderr).toBe("");
     expect(r.code).toBe(0);
     const file = await newResult();
-    expect(JSON.parse(await read(file)).suite_version).toBe(2);
+    const written = JSON.parse(await read(file));
+    expect(written.suite_version).toBe(2);
+    expect(written.tasks.map((t: { run: number }) => t.run)).toEqual([
+      1, 2, 3, 4, 5,
+    ]);
+    expect(runs).toBe(5);
     expect(await read(baseline)).toBe(await read(file));
     expect(r.stdout).toContain(`Results: ${file}\n`);
     expect(r.stdout).toContain(`Baseline written: ${baseline}\n`);
@@ -116,7 +127,7 @@ describe("bench --baseline", () => {
     const r = await bench();
     expect(r.code).toBe(1);
     expect(r.stdout).toContain(`Results: ${await newResult()}\n`);
-    expect(r.stdout).toContain("clean-blobs passed in a and fails in b");
+    expect(r.stdout).toContain("clean-blobs: pass rate dropped: 5/5 -> 0/5");
     expect(r.stdout).not.toContain("Baseline updated");
     expect(r.stderr).toContain(`baseline unchanged: ${baseline}`);
     expect(await read(baseline)).toBe(old);
@@ -159,6 +170,15 @@ describe("bench --baseline", () => {
     expect(r.code).toBe(1);
     expect(r.stderr).toContain("not authenticated");
     expect(existsSync(baseline)).toBe(false);
+  });
+
+  test("fewer runs than the gate needs are refused, more are not", async () => {
+    const r = await bench("--runs", "4");
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain("--baseline needs at least 5 runs per task");
+    expect(runs).toBe(0);
+    expect((await bench("--runs", "6")).code).toBe(0);
+    expect(runs).toBe(6);
   });
 
   test("--task is refused: a baseline covers the whole suite", async () => {

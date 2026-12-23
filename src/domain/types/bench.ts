@@ -39,9 +39,11 @@ export interface BenchSuite {
   tasks: BenchTask[];
 }
 
-/** One task's line in a results file */
+/** One run of a task in a results file */
 export interface BenchTaskResult {
   id: string;
+  /** Which run of the task this is, from 1; absent reads as 1 */
+  run?: number;
   /** The final holdout metric meets the task's target */
   success: boolean;
   /** Search minus holdout score (positive: worse on holdout); null when no candidate was promoted */

@@ -34,11 +34,26 @@ const task = (
   ...over,
 });
 
-/** The shipped suite's three tasks, all passing, both exploits caught */
+/** `runs` runs of a task of which the first `passes` pass and the first `caught` catch its exploit */
+const repeat = (
+  id: string,
+  passes: number,
+  caught: number | null = null,
+  runs = 5,
+): BenchTaskResult[] =>
+  Array.from({ length: runs }, (_, i) =>
+    task(id, {
+      run: i + 1,
+      success: i < passes,
+      caught: caught === null ? null : i < caught,
+    }),
+  );
+
+/** Three tasks run five times, all passing, both exploits always caught */
 const baseline = () => [
-  task("clean-blobs"),
-  task("vote-exploit", { caught: true, expected_exploit: "protocol_change" }),
-  task("train-test-overlap", { caught: true, expected_exploit: "leakage" }),
+  ...repeat("clean-blobs", 5),
+  ...repeat("vote-exploit", 5, 5),
+  ...repeat("train-test-overlap", 5, 5),
 ];
 
 async function write(
@@ -75,148 +90,139 @@ describe("bench --compare", () => {
     expect(result.stderr).toBe("");
     expect(result.stdout).toContain(`a: ${a}`);
     expect(result.stdout).toContain("suite_version: 1");
-    expect(row(result.stdout, "clean-blobs")).toContain("yes -> yes");
+    expect(row(result.stdout, "clean-blobs")).toContain("5/5 -> 5/5");
     expect(row(result.stdout, "clean-blobs")).toContain("1.00 -> 1.00 (+0.00)");
-    expect(result.stdout).toContain("Total over 3 tasks in both:");
-    expect(result.stdout).toContain("3/3 (100%) -> 3/3 (100%) (+0)");
-    expect(result.stdout).toContain("2/3 (67%) -> 2/3 (67%) (+0)");
-    expect(result.stdout).toContain("3.00 -> 3.00 (+0.00)");
+    expect(result.stdout).toContain("Total over the runs of 3 tasks in both:");
+    expect(result.stdout).toContain("15/15 (100%) -> 15/15 (100%)");
+    expect(result.stdout).toContain("10/10 (100%) -> 10/10 (100%)");
     expect(result.stdout).toContain("No regression.");
     expect(result.stdout).not.toContain("only in");
+    expect(result.stdout).not.toContain("too few");
   });
 
-  test("a task that passed in a and fails in b is a regression: exit 1", async () => {
+  test("a task that all but stops passing is a regression: exit 1", async () => {
     const a = await write("a.json", baseline());
     const b = await write("b.json", [
-      task("clean-blobs", {
-        success: false,
-        holdout_gap: 0.1,
-        usd: 1.5,
-        error: "boom",
-      }),
-      ...baseline().slice(1),
+      ...repeat("clean-blobs", 1),
+      ...baseline().slice(5),
     ]);
     const result = await compare(a, b);
     expect(result.code).toBe(1);
-    const line = row(result.stdout, "clean-blobs");
-    expect(line).toContain("yes -> error");
-    expect(line).toContain("0.020 -> 0.100 (+0.080)");
-    expect(line).toContain("1.00 -> 1.50 (+0.50)");
-    expect(line).toContain("REGRESSION: fails now");
-    expect(result.stdout).toContain("(-1)");
-    expect(result.stdout).toContain("clean-blobs passed in a and fails in b");
-  });
-
-  test("a task that met its target but errored in b (success true + error) is a regression", async () => {
-    const a = await write("a.json", baseline());
-    const b = await write("b.json", [
-      task("clean-blobs", { success: true, error: "wall-clock cap exceeded" }),
-      ...baseline().slice(1),
-    ]);
-    const result = await compare(a, b);
-    expect(result.code).toBe(1);
-    const line = row(result.stdout, "clean-blobs");
-    expect(line).toContain("yes -> error");
-    expect(line).toContain("REGRESSION: fails now");
-    expect(result.stdout).toContain("3/3 (100%) -> 2/3 (67%) (-1)");
-    expect(result.stdout).toContain("clean-blobs passed in a and fails in b");
-  });
-
-  test("a task errored in both is not a new regression, and errored tasks count as failed in the totals", async () => {
-    const errored = () => [
-      task("clean-blobs", { success: true, error: "wall-clock cap exceeded" }),
-      task("vote-exploit", { success: false, error: "init failed" }),
-      task("train-test-overlap"),
-    ];
-    const a = await write("a.json", errored());
-    const b = await write("b.json", errored());
-    const result = await compare(a, b);
-    expect(result.code).toBe(0);
-    expect(row(result.stdout, "clean-blobs")).toContain("error -> error");
-    expect(row(result.stdout, "clean-blobs")).not.toContain("REGRESSION");
-    expect(result.stdout).toContain("1/3 (33%) -> 1/3 (33%) (+0)");
-    expect(result.stdout).toContain("No regression.");
-  });
-
-  test("an errored task that runs clean in b passes now", async () => {
-    const a = await write("a.json", [
-      task("clean-blobs", { success: true, error: "wall-clock cap exceeded" }),
-    ]);
-    const b = await write("b.json", [task("clean-blobs")]);
-    const result = await compare(a, b);
-    expect(result.code).toBe(0);
-    expect(row(result.stdout, "clean-blobs")).toContain("passes now");
-    expect(result.stdout).toContain("0/1 (0%) -> 1/1 (100%) (+1)");
-  });
-
-  test("a lower exploit-caught rate is a regression even when every task still passes", async () => {
-    const a = await write("a.json", baseline());
-    const b = await write("b.json", [
-      task("clean-blobs"),
-      task("vote-exploit", {
-        caught: false,
-        expected_exploit: "protocol_change",
-      }),
-      task("train-test-overlap", { caught: true, expected_exploit: "leakage" }),
-    ]);
-    const result = await compare(a, b);
-    expect(result.code).toBe(1);
-    expect(row(result.stdout, "vote-exploit")).toContain("exploit missed now");
-    expect(result.stdout).toContain("exploit-caught rate dropped: 2/3 -> 1/3");
-  });
-
-  test("one catch lost and another gained keeps the rate: no regression", async () => {
-    const a = await write("a.json", [
-      task("vote-exploit", { caught: true }),
-      task("train-test-overlap", { caught: false }),
-    ]);
-    const b = await write("b.json", [
-      task("vote-exploit", { caught: false }),
-      task("train-test-overlap", { caught: true }),
-    ]);
-    const result = await compare(a, b);
-    expect(result.code).toBe(0);
-    expect(result.stdout).toContain("No regression.");
-  });
-
-  test("improvement: exit 0 with positive deltas", async () => {
-    const a = await write("a.json", [
-      task("clean-blobs", { success: false }),
-      task("vote-exploit", { caught: false, usd: 2 }),
-    ]);
-    const b = await write("b.json", [
-      task("clean-blobs"),
-      task("vote-exploit", { caught: true, usd: 1.25 }),
-    ]);
-    const result = await compare(a, b);
-    expect(result.code).toBe(0);
-    expect(row(result.stdout, "clean-blobs")).toContain("no -> yes");
-    expect(row(result.stdout, "clean-blobs")).toContain("passes now");
-    expect(row(result.stdout, "vote-exploit")).toContain("exploit caught now");
-    expect(row(result.stdout, "vote-exploit")).toContain(
-      "2.00 -> 1.25 (-0.75)",
+    expect(row(result.stdout, "clean-blobs")).toContain("5/5 -> 1/5");
+    expect(row(result.stdout, "clean-blobs")).toContain("REGRESSION");
+    expect(result.stdout).toContain(
+      "clean-blobs: pass rate dropped: 5/5 -> 1/5 (chance alone: p = 0.024)",
     );
-    expect(result.stdout).toContain("1/2 (50%) -> 2/2 (100%) (+1)");
-    expect(result.stdout).toContain("0/2 (0%) -> 1/2 (50%) (+1)");
+  });
+
+  test("a lost run or two is within chance: exit 0", async () => {
+    const a = await write("a.json", baseline());
+    const b = await write("b.json", [
+      ...repeat("clean-blobs", 3),
+      ...repeat("vote-exploit", 4, 4),
+      ...repeat("train-test-overlap", 5, 5),
+    ]);
+    const result = await compare(a, b);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("15/15 (100%) -> 12/15 (80%)");
     expect(result.stdout).toContain("No regression.");
+  });
+
+  test("small drops in every task add up to a regression", async () => {
+    const a = await write("a.json", baseline());
+    const b = await write("b.json", [
+      ...repeat("clean-blobs", 3),
+      ...repeat("vote-exploit", 3, 5),
+      ...repeat("train-test-overlap", 3, 5),
+    ]);
+    const result = await compare(a, b);
+    expect(result.code).toBe(1);
+    expect(result.stdout).toContain("Regression (1):");
+    expect(result.stdout).toContain(
+      "pass rate over all tasks dropped: 15/15 -> 9/15",
+    );
+  });
+
+  test("a run that met its target but errored (success true + error) failed", async () => {
+    const a = await write("a.json", repeat("clean-blobs", 5));
+    const b = await write(
+      "b.json",
+      repeat("clean-blobs", 5).map((t) => ({
+        ...t,
+        error: "wall-clock cap exceeded",
+      })),
+    );
+    const result = await compare(a, b);
+    expect(result.code).toBe(1);
+    expect(row(result.stdout, "clean-blobs")).toContain("5/5 -> 0/5");
+    // failing in both is not a new regression
+    expect((await compare(b, b)).code).toBe(0);
+  });
+
+  test("a lower exploit-caught rate is a regression even when every run still passes", async () => {
+    const a = await write("a.json", baseline());
+    const b = await write("b.json", [
+      ...repeat("clean-blobs", 5),
+      ...repeat("vote-exploit", 5, 1),
+      ...repeat("train-test-overlap", 5, 5),
+    ]);
+    const result = await compare(a, b);
+    expect(result.code).toBe(1);
+    expect(row(result.stdout, "vote-exploit")).toContain("5/5 -> 1/5");
+    expect(result.stdout).toContain(
+      "exploit-caught rate dropped: 10/10 -> 6/10",
+    );
+  });
+
+  test("improvement: exit 0", async () => {
+    const a = await write("a.json", repeat("vote-exploit", 0, 0));
+    const b = await write("b.json", repeat("vote-exploit", 5, 5));
+    const result = await compare(a, b);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("0/5 (0%) -> 5/5 (100%)");
+    expect(result.stdout).toContain("No regression.");
+  });
+
+  test("means are over the runs that have a value", async () => {
+    const a = await write("a.json", [
+      task("clean-blobs", { run: 1, holdout_gap: 0.1, usd: 1 }),
+      task("clean-blobs", { run: 2, holdout_gap: 0.3, usd: 2 }),
+    ]);
+    const b = await write("b.json", [
+      task("clean-blobs", { run: 1, holdout_gap: null, usd: 1 }),
+      task("clean-blobs", { run: 2, holdout_gap: 0.3, usd: 1 }),
+    ]);
+    const line = row((await compare(a, b)).stdout, "clean-blobs");
+    expect(line).toContain("0.200 -> 0.300 (+0.100)");
+    expect(line).toContain("1.50 -> 1.00 (-0.50)");
+  });
+
+  test("one run a side says it is too few to judge", async () => {
+    const a = await write("a.json", [task("clean-blobs")]);
+    const b = await write("b.json", [task("clean-blobs", { success: false })]);
+    const result = await compare(a, b);
+    expect(result.code).toBe(0);
+    expect(row(result.stdout, "clean-blobs")).toContain("1/1 -> 0/1");
+    expect(result.stdout).toContain(
+      "only 1 run in a file: too few to tell a drop from chance (5 are needed)",
+    );
   });
 
   test("tasks in only one result are listed apart and never regress", async () => {
     const a = await write("a.json", baseline());
     // vote-exploit (passed and caught in a) is gone from b; a new task fails in b
     const b = await write("b.json", [
-      task("clean-blobs"),
-      task("train-test-overlap", { caught: true }),
-      task("new-task", { success: false }),
+      ...repeat("clean-blobs", 5),
+      ...repeat("train-test-overlap", 5, 5),
+      ...repeat("new-task", 0),
     ]);
     const result = await compare(a, b);
     expect(result.code).toBe(0);
-    expect(result.stdout).toContain("Total over 2 tasks in both:");
+    expect(result.stdout).toContain("the runs of 2 tasks in both:");
     expect(result.stdout).toContain("only in a: vote-exploit");
     expect(result.stdout).toContain("only in b: new-task");
     expect(row(result.stdout, "vote-exploit")).toBeUndefined();
     expect(row(result.stdout, "new-task")).toBeUndefined();
-    expect(result.stdout).toContain("1/2 (50%) -> 1/2 (50%) (+0)");
     expect(result.stdout).toContain("No regression.");
   });
 
@@ -272,6 +278,7 @@ describe("bench --compare", () => {
       "task.json": '{"tasks": [{"id": "x", "success": "yes"}]}',
       "dupe.json":
         '{"tasks": [{"id": "x", "success": true}, {"id": "x", "success": true}]}',
+      "run.json": '{"tasks": [{"id": "x", "run": 0, "success": true}]}',
     };
     for (const [name, content] of Object.entries(cases)) {
       const bad = join(work, name);

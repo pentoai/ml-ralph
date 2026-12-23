@@ -104,8 +104,9 @@ const isNumberOrNull = (v: unknown) =>
 
 /**
  * Check what `bench --compare` reads: an optional suite_version (absent reads
- * as 0, see suiteVersionOf) and a tasks array of objects with a unique string
- * id, a boolean success and, when present, well-typed compared fields
+ * as 0, see suiteVersionOf) and a tasks array of objects with a string id, a run
+ * number unique for that id (absent reads as 1), a boolean success and, when
+ * present, well-typed compared fields
  */
 export function validateBenchResults(input: unknown): BenchResultsValidation {
   if (!isObject(input) || !Array.isArray(input.tasks)) {
@@ -128,10 +129,17 @@ export function validateBenchResults(input: unknown): BenchResultsValidation {
       errors.push({ field: at("id"), message: "must be a string" });
       return;
     }
-    if (seen.has(raw.id)) {
-      errors.push({ field: at("id"), message: `"${raw.id}" is duplicated` });
+    const run = raw.run ?? 1;
+    if (!isCount(run) || run === 0) {
+      errors.push({ field: at("run"), message: "must be an integer >= 1" });
     }
-    seen.add(raw.id);
+    if (seen.has(`${raw.id} ${run}`)) {
+      errors.push({
+        field: at("id"),
+        message: `run ${run} of "${raw.id}" is duplicated`,
+      });
+    }
+    seen.add(`${raw.id} ${run}`);
     if (typeof raw.success !== "boolean") {
       errors.push({ field: at("success"), message: "must be a boolean" });
     }
