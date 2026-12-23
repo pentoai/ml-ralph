@@ -162,7 +162,7 @@ run that hit a budget cap did not succeed.
 
 **reproduce** (\`<eval_id>\`, \`--json\`) re-scores one recorded eval:
 it checks the eval's commit out into a throwaway detached worktree (the
-project's untracked top-level entries, such as data, are linked in), checks
+project's untracked files, such as data, are linked in), checks
 the candidate there still has the eval's \`candidate_hash\`, runs the locked
 evaluate.py on the search split with the eval's seeds (in an eval container
 in Docker sandbox mode) and prints the recorded and the reproduced mean and

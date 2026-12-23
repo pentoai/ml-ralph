@@ -38,10 +38,10 @@ const GITKEEP = `${RESULTS_DIR}.gitkeep`;
 
 const HOW_TO = [
   "Run the bench from a repository checkout with an authenticated claude:",
-  "  bun src/index.tsx bench",
-  "then copy the new results file over the baseline and commit both:",
-  `  cp bench/results/<timestamp>.json ${BASELINE}`,
-  `Check it locally with: bun src/index.tsx bench --compare <base branch's ${BASELINE}> bench/results/<timestamp>.json`,
+  "  bun src/index.tsx bench --baseline",
+  `It writes bench/results/<timestamp>.json, compares it with ${BASELINE} and, without a regression, copies it over the baseline. Commit both files.`,
+  `To run it again, first restore the base branch's ${BASELINE} and delete the earlier new result.`,
+  `The first baseline goes in a pull request of its own that touches only ${RESULTS_DIR}.`,
 ].join("\n");
 
 /** Reads the check needs; injected so the tests run without git */

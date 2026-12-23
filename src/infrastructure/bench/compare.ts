@@ -13,7 +13,7 @@ import {
 } from "../../domain/validation/index.ts";
 
 /** Read and validate a bench results file; the error names the file */
-async function readBenchResults(
+export async function readBenchResults(
   path: string,
 ): Promise<{ ok: true; results: BenchResults } | { ok: false; error: string }> {
   let text: string;

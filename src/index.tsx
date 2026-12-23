@@ -97,7 +97,7 @@ if (process.argv[2] === "pods") {
   await exitWith(await runPodsCommand(process.argv.slice(3)));
 }
 
-// `bench` runs the self-benchmark suite (or compares two results files)
+// `bench` runs the self-benchmark suite (--baseline: into a new baseline) or compares two results files
 if (process.argv[2] === "bench") {
   const { runBenchCommand } = await import("./infrastructure/bench/index.ts");
   const result = await runBenchCommand(process.argv.slice(3));
@@ -161,7 +161,8 @@ Eval lock and bench:
   ml-ralph resume [path]          Restore the eval lock files from the user-level store
   ml-ralph unlock [path]          Clear the eval lock so it can be locked again on purpose
   ml-ralph rekey <old-path>       Move the lock store entry after moving the project
-  ml-ralph bench [--compare a.json b.json]         Run or compare the bench suite
+  ml-ralph bench [--baseline | --compare a.json b.json]
+                                  Run the bench suite (--baseline: into baseline.json unless it regresses) or compare two results
 
 Most commands take --project <path> (default: the enclosing ml-ralph project, else the current directory).
 More: https://github.com/pentoai/ml-ralph

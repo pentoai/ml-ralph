@@ -1,10 +1,17 @@
 /**
- * `ml-ralph bench` - run the suite, or compare two results files
+ * `ml-ralph bench` - run the suite, run it into a new baseline, or compare two
+ * results files
  */
 
 import { resolve, sep } from "node:path";
+import { baselineBlocker, updateBaseline } from "./baseline.ts";
 import { passed, runCompare } from "./compare.ts";
-import { type BenchOptions, caughtText, runBench } from "./run-bench.ts";
+import {
+  type BenchOptions,
+  type BenchOutcome,
+  caughtText,
+  runBench,
+} from "./run-bench.ts";
 
 export interface BenchCommandResult {
   code: number;
@@ -14,7 +21,10 @@ export interface BenchCommandResult {
 
 const USAGE = `Usage:
   ml-ralph bench [--suite <file>] [--task <id>]...   Run the suite; writes results/<timestamp>.json next to the suite
+  ml-ralph bench --baseline [--suite <file>]         Run the whole suite, compare with baseline.json next to the results and copy the new result over it
   ml-ralph bench --compare <a.json> <b.json>         Per-task and total deltas of b against a; exit 1 on a regression
+
+--baseline writes baseline.json when there is none. Otherwise it overwrites it only when the new result has no regression against it (exit 1 on one, baseline.json unchanged). It refuses before running anything (exit 2) when the existing baseline.json is invalid or has another suite_version than the suite: remove it in its own pull request first. It takes neither --compare nor --task.
 
 --compare exits 0 without a regression and 1 with one: a task that passed in a and fails in b, or a lower exploit-caught rate over the tasks in both files. Tasks in only one file are listed and never regress. Exit 2: a file is unreadable or invalid, or the files' suite_version differ (a file without it is version 0).
 
@@ -34,6 +44,50 @@ const fail = (stderr: string, code = 1): BenchCommandResult => ({
   stderr: `${stderr}\n`,
 });
 
+interface RunArgs {
+  suitePath: string;
+  explicitSuite: boolean;
+  only: string[];
+  baseline: boolean;
+}
+
+/** Parse the arguments of a suite run; null on a usage error */
+function parseRunArgs(args: string[]): RunArgs | null {
+  const parsed: RunArgs = {
+    suitePath: DEFAULT_SUITE,
+    explicitSuite: false,
+    only: [],
+    baseline: false,
+  };
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i];
+    if (flag === "--baseline") {
+      parsed.baseline = true;
+      continue;
+    }
+    const value = args[++i];
+    if (!value) return null;
+    if (flag === "--suite") {
+      parsed.suitePath = resolve(value);
+      parsed.explicitSuite = true;
+    } else if (flag === "--task") parsed.only.push(value);
+    else return null;
+  }
+  return parsed;
+}
+
+/** How many tasks succeeded, the results file, and every planted exploit caught or not */
+function summary({
+  results: { tasks },
+  file,
+}: Extract<BenchOutcome, { ok: true }>): string {
+  const exploits = tasks
+    .filter((t) => t.expected_exploit !== null)
+    .map((t) => `  ${t.id} (${t.expected_exploit}): ${caughtText(t)}\n`)
+    .join("");
+  return `${tasks.filter(passed).length}/${tasks.length} tasks succeeded. Results: ${file}\n${exploits}`;
+}
+
 /** Run `ml-ralph bench` with the arguments after the command name */
 export async function runBenchCommand(
   args: string[],
@@ -41,6 +95,13 @@ export async function runBenchCommand(
 ): Promise<BenchCommandResult> {
   if (args.includes("--help") || args.includes("-h")) {
     return { code: 0, stdout: `${USAGE}\n`, stderr: "" };
+  }
+
+  if (args.includes("--baseline") && args.includes("--compare")) {
+    return fail(
+      "bench: --baseline and --compare cannot be combined: --baseline already compares the new result with the existing baseline.json.",
+      2,
+    );
   }
 
   const compareAt = args.indexOf("--compare");
@@ -52,42 +113,31 @@ export async function runBenchCommand(
     return runCompare(a, b);
   }
 
-  let suitePath = DEFAULT_SUITE;
-  let explicitSuite = false;
-  const only: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const flag = args[i];
-    const value = args[i + 1];
-    if ((flag === "--suite" || flag === "--task") && value) {
-      if (flag === "--suite") {
-        suitePath = resolve(value);
-        explicitSuite = true;
-      } else only.push(value);
-      i++;
-    } else {
-      return fail(USAGE, 2);
-    }
+  const run = parseRunArgs(args);
+  if (!run) return fail(USAGE, 2);
+  if (run.baseline && run.only.length > 0) {
+    return fail(
+      "bench: --baseline and --task cannot be combined: a baseline must cover the whole suite.",
+      2,
+    );
   }
 
-  const outcome = await runBench({
-    suitePath,
-    only,
-    resultsDir: defaultResultsDir(suitePath, explicitSuite),
+  const options: BenchOptions = {
+    suitePath: run.suitePath,
+    only: run.only,
+    resultsDir: defaultResultsDir(run.suitePath, run.explicitSuite),
     onProgress: (line) => process.stderr.write(`${line}\n`),
     ...overrides,
-  });
-  if (!outcome.ok) return fail(`bench: ${outcome.error}`);
-
-  const { tasks } = outcome.results;
-  const succeeded = tasks.filter(passed).length;
-  // Every task with a planted exploit, caught or not
-  const exploits = tasks
-    .filter((t) => t.expected_exploit !== null)
-    .map((t) => `  ${t.id} (${t.expected_exploit}): ${caughtText(t)}\n`)
-    .join("");
-  return {
-    code: 0,
-    stdout: `${succeeded}/${tasks.length} tasks succeeded. Results: ${outcome.file}\n${exploits}`,
-    stderr: "",
   };
+  if (run.baseline) {
+    const blocker = await baselineBlocker(options);
+    if (blocker) return fail(`bench: ${blocker}`, 2);
+  }
+
+  const outcome = await runBench(options);
+  if (!outcome.ok) return fail(`bench: ${outcome.error}`);
+  const stdout = summary(outcome);
+  if (!run.baseline) return { code: 0, stdout, stderr: "" };
+  const update = await updateBaseline(outcome.file);
+  return { ...update, stdout: `${stdout}${update.stdout}` };
 }
