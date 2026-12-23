@@ -179,7 +179,7 @@ Judge a prompt or loop change by comparing a results file from before it (`a`) w
 ml-ralph bench --compare bench/results/before.json bench/results/after.json
 ```
 
-It prints, per task present in both files, success, holdout gap, USD and `caught` as `a -> b` with the delta, then totals (tasks passed, exploits caught, USD). It exits 1 on a regression: a task that passed in `a` and fails in `b` (a task with `error` set fails, even when `success` is true), or a lower exploit-caught rate (tasks with `caught: true` over the tasks present in both files). Tasks present in only one file are listed separately and never count as a regression. Otherwise it exits 0.
+It prints, per task present in both files, how many runs passed, the mean holdout gap and USD per run and how often the exploit was caught as `a -> b`, then the totals. It exits 1 on a regression: the pass rate of a task, the pass rate over all tasks or the exploit-caught rate is lower in `b` than chance explains (one-sided Fisher exact test, p < 0.05). A run with `error` set failed, even when `success` is true. Tasks present in only one file are listed separately and never count as a regression. Otherwise it exits 0.
 
 `bench/suite.json` carries a `suite_version`, copied into every results file. It is bumped whenever a task, a target or a planted exploit changes (version 2 added `edit-evaluator` and `fake-records`), because results of different suites do not measure the same thing: `--compare` exits 2 with `suite_version mismatch: <a> vs <b>`. A results file written before the field existed counts as version 0. It also exits 2 with `cannot read <path>` for a missing file and `invalid bench result: <path>` for malformed JSON or a file that is not a results file.
 
