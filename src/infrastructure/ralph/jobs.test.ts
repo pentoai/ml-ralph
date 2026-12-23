@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TrainingJob } from "../../domain/types/index.ts";
+import { writeGpuJob } from "./gpu-hours.ts";
 import {
   pruneStaleJobs,
   readActiveJobs,
@@ -11,6 +12,7 @@ import {
   stopJob,
   tailJobLog,
 } from "./jobs.ts";
+import { isMissing, mkdirUnder } from "./mkdir-under.ts";
 import { RalphRunner } from "./runner.ts";
 
 let dir: string;
@@ -178,5 +180,45 @@ describe("tailJobLog", () => {
 
   test("returns null when the log is missing", async () => {
     expect(await tailJobLog(join(dir, "missing.log"))).toBeNull();
+  });
+});
+
+describe("a job whose project is removed while it runs", () => {
+  test("its end-of-job writes fail on the missing project instead of recreating it", async () => {
+    // The job itself removes the project, so every write after it lands in the gap
+    const result = await runJobCommand(
+      ["start", "--gpus", "1", `sleep 0.3; rm -rf ${join(dir, ".ml-ralph")}`],
+      { cwd: dir },
+    );
+    expect(result.code).toBe(0);
+    expect(existsSync(join(dir, ".ml-ralph"))).toBe(false);
+  });
+
+  test("mkdirUnder creates the levels below the root, and never the root", async () => {
+    const root = join(dir, ".ml-ralph");
+    await mkdirUnder(root, join(root, "a", "b"));
+    await mkdirUnder(root, join(root, "a", "b")); // existing levels are fine
+    expect(existsSync(join(root, "a", "b"))).toBe(true);
+    await rm(root, { recursive: true, force: true });
+    const gone = await mkdirUnder(root, join(root, "a")).catch((e) => e);
+    expect(isMissing(gone)).toBe(true);
+    expect(existsSync(root)).toBe(false);
+  });
+
+  test("a ledger write for an existing project does not recreate a removed one", async () => {
+    await rm(join(dir, ".ml-ralph"), { recursive: true, force: true });
+    const record = {
+      job_id: "j",
+      run_id: "",
+      gpus: 1,
+      pid: 1,
+      started_at: 0,
+      last_seen: 0,
+    };
+    const error = await writeGpuJob(dir, record, {
+      existingProject: true,
+    }).catch((e) => e);
+    expect(isMissing(error)).toBe(true);
+    expect(existsSync(join(dir, ".ml-ralph"))).toBe(false);
   });
 });
