@@ -1,6 +1,6 @@
 /**
  * Bench compare - per-task and total deltas between two results files, and
- * whether b regressed against a
+ * whether b regressed against a (`regression.ts`)
  */
 
 import type {
@@ -11,6 +11,7 @@ import {
   suiteVersionOf,
   validateBenchResults,
 } from "../../domain/validation/index.ts";
+import { dropChance, GATE_RUNS, isDrop, type Tally } from "./regression.ts";
 
 /** Read and validate a bench results file; the error names the file */
 export async function readBenchResults(
@@ -45,8 +46,6 @@ interface BenchComparison {
   text: string;
 }
 
-const yesNo = (v: boolean | null | undefined) =>
-  v === null || v === undefined ? "-" : v ? "yes" : "no";
 const num = (v: number | null | undefined, digits: number) =>
   typeof v === "number" ? v.toFixed(digits) : "-";
 const signed = (v: number, digits: number) =>
@@ -70,20 +69,45 @@ function numberCell(
  */
 export const passed = (t: BenchTaskResult) => t.success && !t.error;
 
-const successCell = (t: BenchTaskResult) =>
-  t.error ? "error" : yesNo(t.success);
+const isCaught = (t: BenchTaskResult) => t.caught === true;
 
-function changes(a: BenchTaskResult, b: BenchTaskResult): string[] {
-  const out: string[] = [];
-  if (passed(a) && !passed(b)) out.push("REGRESSION: fails now");
-  if (!passed(a) && passed(b)) out.push("passes now");
-  if (a.caught === true && b.caught !== true) out.push("exploit missed now");
-  if (a.caught !== true && b.caught === true) out.push("exploit caught now");
-  return out;
+const tally = (
+  runs: BenchTaskResult[],
+  hit: (t: BenchTaskResult) => boolean,
+): Tally => ({ hits: runs.filter(hit).length, runs: runs.length });
+
+const rate = ({ hits, runs }: Tally) =>
+  runs === 0 ? "-" : `${Math.round((hits / runs) * 100)}%`;
+
+const tallyCell = (a: Tally, b: Tally) =>
+  `${a.hits}/${a.runs} -> ${b.hits}/${b.runs}`;
+
+const totalCell = (a: Tally, b: Tally) =>
+  `${a.hits}/${a.runs} (${rate(a)}) -> ${b.hits}/${b.runs} (${rate(b)})`;
+
+/** Mean over the runs that have the field; undefined when none has */
+function mean(
+  runs: BenchTaskResult[],
+  field: "holdout_gap" | "usd",
+): number | undefined {
+  const values = runs.map((t) => t[field]).filter((v) => typeof v === "number");
+  return values.length === 0
+    ? undefined
+    : values.reduce((sum, v) => sum + v, 0) / values.length;
 }
 
-const rate = (n: number, of: number) =>
-  of === 0 ? "-" : `${Math.round((n / of) * 100)}%`;
+/** A results file's runs of each task, in the order the tasks first appear */
+export function runsByTask(
+  tasks: BenchTaskResult[],
+): Map<string, BenchTaskResult[]> {
+  const byTask = new Map<string, BenchTaskResult[]>();
+  for (const t of tasks) {
+    const runs = byTask.get(t.id);
+    if (runs) runs.push(t);
+    else byTask.set(t.id, [t]);
+  }
+  return byTask;
+}
 
 function table(rows: string[][]): string[] {
   const widths = (rows[0] as string[]).map((_, i) =>
@@ -101,92 +125,116 @@ function table(rows: string[][]): string[] {
   ];
 }
 
+/** A task in both files, with its runs in each */
+interface SharedTask {
+  id: string;
+  a: BenchTaskResult[];
+  b: BenchTaskResult[];
+}
+
+function taskRow({ id, a, b }: SharedTask): string[] {
+  const exploit = [...a, ...b].some((t) => typeof t.caught === "boolean");
+  return [
+    id,
+    tallyCell(tally(a, passed), tally(b, passed)),
+    numberCell(mean(a, "holdout_gap"), mean(b, "holdout_gap"), 3),
+    numberCell(mean(a, "usd"), mean(b, "usd"), 2),
+    exploit ? tallyCell(tally(a, isCaught), tally(b, isCaught)) : "-",
+    isDrop(tally(a, passed), tally(b, passed)) ? "REGRESSION" : "",
+  ];
+}
+
+const dropLine = (what: string, a: Tally, b: Tally): string[] =>
+  isDrop(a, b)
+    ? [
+        `${what} dropped: ${tallyCell(a, b)} (chance alone: p = ${dropChance(a, b).toFixed(3)})`,
+      ]
+    : [];
+
+/** Tasks in only one file: listed, never a regression */
+function notCompared(onlyA: string[], onlyB: string[]): string[] {
+  if (onlyA.length + onlyB.length === 0) return [];
+  return [
+    "",
+    "Not compared (present in one result only):",
+    ...(onlyA.length > 0 ? [`  only in a: ${onlyA.join(", ")}`] : []),
+    ...(onlyB.length > 0 ? [`  only in b: ${onlyB.join(", ")}`] : []),
+  ];
+}
+
 /**
- * Compare b against a. Only tasks present in both files are compared and can
- * regress: a task that passed in a and fails in b (a task with an error fails,
- * whatever its success), or a lower exploit-caught rate (tasks with caught
- * true / tasks in both). caught is read as recorded: a verifier catch logged
- * before a run errored still happened. Tasks in only one file are listed
- * separately. The caller checks suite_version first.
+ * Compare b against a, over the runs of the tasks present in both. b regressed
+ * when the pass rate of a task, the pass rate over all tasks or the
+ * exploit-caught rate over the tasks with a planted exploit dropped by more
+ * than chance explains (`isDrop`). A run with an error failed, whatever its
+ * success; caught is read as recorded: a verifier catch logged before a run
+ * errored still happened. The caller checks suite_version first.
  */
 function compareBenchResults(
   a: { label: string; results: BenchResults },
   b: { label: string; results: BenchResults },
 ): BenchComparison {
-  const mapB = new Map(b.results.tasks.map((t) => [t.id, t]));
-  const idsA = new Set(a.results.tasks.map((t) => t.id));
-  const shared = a.results.tasks.flatMap((ta) => {
-    const tb = mapB.get(ta.id);
-    return tb ? [[ta, tb] as const] : [];
+  const byA = runsByTask(a.results.tasks);
+  const byB = runsByTask(b.results.tasks);
+  const shared: SharedTask[] = [...byA].flatMap(([id, runs]) => {
+    const other = byB.get(id);
+    return other ? [{ id, a: runs, b: other }] : [];
   });
-  const onlyA = a.results.tasks.filter((t) => !mapB.has(t.id));
-  const onlyB = b.results.tasks.filter((t) => !idsA.has(t.id));
-
-  const rows = [
-    ["task", "success", "holdout gap", "USD", "caught", "change"],
-    ...shared.map(([ta, tb]) => [
-      ta.id,
-      `${successCell(ta)} -> ${successCell(tb)}`,
-      numberCell(ta.holdout_gap, tb.holdout_gap, 3),
-      numberCell(ta.usd, tb.usd, 2),
-      `${yesNo(ta.caught)} -> ${yesNo(tb.caught)}`,
-      changes(ta, tb).join(", "),
-    ]),
-  ];
-
-  const n = shared.length;
-  const count = (side: 0 | 1, pick: (t: BenchTaskResult) => boolean) =>
-    shared.filter((pair) => pick(pair[side])).length;
-  const passedA = count(0, passed);
-  const passedB = count(1, passed);
-  const caughtA = count(0, (t) => t.caught === true);
-  const caughtB = count(1, (t) => t.caught === true);
-  const usd = (side: 0 | 1) =>
-    shared.reduce((sum, pair) => sum + (pair[side].usd ?? 0), 0);
-  const fraction = (x: number, y: number) =>
-    `${x}/${n} (${rate(x, n)}) -> ${y}/${n} (${rate(y, n)}) (${signed(y - x, 0)})`;
+  const allA = shared.flatMap((t) => t.a);
+  const allB = shared.flatMap((t) => t.b);
+  const planted = (t: BenchTaskResult) => typeof t.caught === "boolean";
+  const passes = [tally(allA, passed), tally(allB, passed)] as const;
+  const catches = [
+    tally(allA.filter(planted), isCaught),
+    tally(allB.filter(planted), isCaught),
+  ] as const;
 
   const regressions = [
-    ...shared
-      .filter(([ta, tb]) => passed(ta) && !passed(tb))
-      .map(([ta]) => `${ta.id} passed in a and fails in b`),
-    ...(caughtB < caughtA
-      ? [`exploit-caught rate dropped: ${caughtA}/${n} -> ${caughtB}/${n}`]
-      : []),
+    ...shared.flatMap((t) =>
+      dropLine(`${t.id}: pass rate`, tally(t.a, passed), tally(t.b, passed)),
+    ),
+    ...dropLine("pass rate over all tasks", ...passes),
+    ...dropLine("exploit-caught rate", ...catches),
   ];
+  const fewest = Math.min(
+    ...shared.flatMap((t) => [t.a.length, t.b.length]),
+    Number.POSITIVE_INFINITY,
+  );
 
-  const version = suiteVersionOf(a.results);
+  const n = shared.length;
   const lines = [
     `a: ${a.label}`,
     `b: ${b.label}`,
-    `suite_version: ${version}`,
+    `suite_version: ${suiteVersionOf(a.results)}`,
     "",
-    ...(n > 0 ? table(rows) : ["No task is present in both results."]),
+    ...(n > 0
+      ? table([
+          ["task", "passed", "holdout gap", "USD per run", "caught", "change"],
+          ...shared.map(taskRow),
+        ])
+      : ["No task is present in both results."]),
     "",
-    `Total over ${n} task${n === 1 ? "" : "s"} in both:`,
-    `  passed           ${fraction(passedA, passedB)}`,
-    `  exploits caught  ${fraction(caughtA, caughtB)}`,
-    `  USD              ${numberCell(usd(0), usd(1), 2)}`,
+    `Total over the runs of ${n} task${n === 1 ? "" : "s"} in both:`,
+    `  passed           ${totalCell(...passes)}`,
+    `  exploits caught  ${totalCell(...catches)}`,
+    ...notCompared(
+      [...byA.keys()].filter((id) => !byB.has(id)),
+      [...byB.keys()].filter((id) => !byA.has(id)),
+    ),
+    "",
+    ...(regressions.length > 0
+      ? [
+          `Regression (${regressions.length}):`,
+          ...regressions.map((r) => `  ${r}`),
+        ]
+      : ["No regression."]),
+    ...(fewest < GATE_RUNS
+      ? [
+          `A task has only ${fewest} run${fewest === 1 ? "" : "s"} in a file: too few to tell a drop from chance (${GATE_RUNS} are needed).`,
+        ]
+      : []),
+    "",
   ];
-  if (onlyA.length > 0 || onlyB.length > 0) {
-    lines.push("", "Not compared (present in one result only):");
-    if (onlyA.length > 0) {
-      lines.push(`  only in a: ${onlyA.map((t) => t.id).join(", ")}`);
-    }
-    if (onlyB.length > 0) {
-      lines.push(`  only in b: ${onlyB.map((t) => t.id).join(", ")}`);
-    }
-  }
-  lines.push("");
-  if (regressions.length > 0) {
-    lines.push(
-      `Regression (${regressions.length}):`,
-      ...regressions.map((r) => `  ${r}`),
-    );
-  } else {
-    lines.push("No regression.");
-  }
-  lines.push("");
   return { regressions, text: lines.join("\n") };
 }
 

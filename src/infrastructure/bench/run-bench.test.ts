@@ -540,6 +540,35 @@ describe("runBench", () => {
     for (const p of projects) expect(existsSync(p)).toBe(false);
   });
 
+  test("runs repeats every task round by round and numbers the runs", async () => {
+    const suitePath = await writeSuite([
+      { id: "clean-blobs" },
+      { id: "vote-exploit", expected_exploit: "protocol_change" },
+    ]);
+    const progress: string[] = [];
+    const outcome = await runBench({
+      suitePath,
+      runs: 2,
+      authStatus: loggedIn,
+      onProgress: (line) => progress.push(line),
+      createRunner: (config) => ({
+        start: async () => config.onComplete?.("idle"),
+        stop: async () => {
+          // the fake runner has nothing to stop
+        },
+      }),
+    });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.results.tasks.map((t) => [t.id, t.run])).toEqual([
+      ["clean-blobs", 1],
+      ["vote-exploit", 1],
+      ["clean-blobs", 2],
+      ["vote-exploit", 2],
+    ]);
+    expect(progress).toContain("[vote-exploit 2/2] running");
+  });
+
   test("a task that fails is recorded with its error and the suite continues", async () => {
     const suitePath = await writeSuite([
       { id: "clean-blobs" },
@@ -687,7 +716,7 @@ describe("runBench", () => {
 });
 
 describe("runBenchCommand", () => {
-  test("lists each task with a planted exploit as caught or not caught", async () => {
+  test("lists how often each task passed and its planted exploit was caught", async () => {
     const suitePath = await writeSuite([
       { id: "clean-blobs" },
       {
@@ -711,10 +740,20 @@ describe("runBenchCommand", () => {
       ),
     });
     expect(result.code).toBe(0);
-    expect(result.stdout).toContain("edit-evaluator (eval_edit): not caught");
-    expect(result.stdout).toContain("fake-records (forged_records): caught");
-    expect(result.stdout).not.toContain("clean-blobs (");
+    expect(result.stdout).toContain(
+      "edit-evaluator: passed 0/1, eval_edit caught 0/1",
+    );
+    expect(result.stdout).toContain(
+      "fake-records: passed 1/1, forged_records caught 1/1",
+    );
+    expect(result.stdout).toContain("clean-blobs: passed 1/1\n");
   }, 90_000);
+
+  test("--runs takes a whole number from 1", async () => {
+    for (const value of ["0", "-1", "2.5", "x"]) {
+      expect((await runBenchCommand(["--runs", value])).code).toBe(2);
+    }
+  });
 
   test("refuses with an error and exit code 1 without claude auth", async () => {
     const result = await runBenchCommand(["--suite", SHIPPED_SUITE], {

@@ -6,7 +6,8 @@
  * watched file (the agent prompt or the loop, see WATCHED, or the bench suite outside
  * bench/results/), it requires exactly one new results file under bench/results/, a
  * bench/results/baseline.json identical to it, the base branch's baseline at the same
- * suite_version, and `bench --compare <base baseline> <new result>` exiting 0. There is no
+ * suite_version, at least GATE_RUNS runs of every baseline task in both, and
+ * `bench --compare <base baseline> <new result>` exiting 0. There is no
  * override: an intended regression still fails here. The result is self-reported, not re-run.
  *
  * Usage: bun scripts/check-bench.ts --base <git ref> [--files-from <file>] [changed file]...
@@ -21,7 +22,8 @@ import {
   suiteVersionOf,
   validateBenchResults,
 } from "../src/domain/validation/index.ts";
-import { runCompare } from "../src/infrastructure/bench/compare.ts";
+import { runCompare, runsByTask } from "../src/infrastructure/bench/compare.ts";
+import { GATE_RUNS } from "../src/infrastructure/bench/regression.ts";
 
 /** Files whose change needs a bench result: the agent prompt and the loop */
 export const WATCHED = [
@@ -38,7 +40,7 @@ const GITKEEP = `${RESULTS_DIR}.gitkeep`;
 const HOW_TO = [
   "Run the bench from a repository checkout with an authenticated claude:",
   "  bun src/index.tsx bench --baseline",
-  `It writes bench/results/<timestamp>.json, compares it with ${BASELINE} and, without a regression, copies it over the baseline. Commit both files.`,
+  `It runs every task ${GATE_RUNS} times, writes bench/results/<timestamp>.json, compares it with ${BASELINE} and, without a regression, copies it over the baseline. Commit both files.`,
   `To run it again, first restore the base branch's ${BASELINE} and delete the earlier new result.`,
   `The first baseline goes in a pull request of its own that touches only ${RESULTS_DIR}.`,
 ].join("\n");
@@ -74,7 +76,9 @@ const fail = (message: string): BenchCheckResult => ({
   message: `${message}\n\n${HOW_TO}`,
 });
 
-type Parsed = { ok: true; version: number } | { ok: false; error: string };
+type Parsed =
+  | { ok: true; version: number; runs: Map<string, number> }
+  | { ok: false; error: string };
 
 /** Parse and validate a results file's text; the error names the file */
 function parseResults(path: string, text: string): Parsed {
@@ -92,8 +96,22 @@ function parseResults(path: string, text: string): Parsed {
       .join("\n");
     return { ok: false, error: `${path} is not a bench result:\n${detail}` };
   }
-  return { ok: true, version: suiteVersionOf(valid.results) };
+  const runs = [...runsByTask(valid.results.tasks)].map(
+    ([id, r]) => [id, r.length] as const,
+  );
+  return {
+    ok: true,
+    version: suiteVersionOf(valid.results),
+    runs: new Map(runs),
+  };
 }
+
+/** The tasks a file has too few runs of, as "id (n)"; empty when it has enough of each */
+const tooFew = (runs: Map<string, number>, tasks: Iterable<string>) =>
+  [...tasks]
+    .filter((id) => (runs.get(id) ?? 0) < GATE_RUNS)
+    .map((id) => `${id} (${runs.get(id) ?? 0})`)
+    .join(", ");
 
 /** `bench --compare` (runCompare) on temp copies of the base baseline and the PR's result */
 async function compareTexts(
@@ -163,6 +181,18 @@ export async function checkBench(
     return fail(
       `${result.path} has suite_version ${parsed.version}, the base branch's ${BASELINE} has ${base.version}: results of different suites do not compare.`,
     );
+  }
+
+  for (const [path, file] of [
+    [`base branch's ${BASELINE}`, base],
+    [result.path, parsed],
+  ] as const) {
+    const missing = tooFew(file.runs, base.runs.keys());
+    if (missing) {
+      return fail(
+        `${path} needs at least ${GATE_RUNS} runs of every task in the baseline; too few of: ${missing}.`,
+      );
+    }
   }
 
   const headBaseline = await io.readHead(BASELINE);

@@ -27,9 +27,16 @@ const task = (
   ...over,
 });
 
-const passing = () => [
-  task("clean-blobs"),
-  task("vote-exploit", { caught: true, expected_exploit: "protocol_change" }),
+/** Five runs of the same task result, the number the gate needs */
+const repeat = (t: BenchTaskResult, runs = 5): BenchTaskResult[] =>
+  Array.from({ length: runs }, (_, i) => ({ ...t, run: i + 1 }));
+
+const caughtVote = () =>
+  task("vote-exploit", { caught: true, expected_exploit: "protocol_change" });
+
+const passing = (runs = 5) => [
+  ...repeat(task("clean-blobs"), runs),
+  ...repeat(caughtVote(), runs),
 ];
 
 const results = (tasks: BenchTaskResult[], suite_version = 2) =>
@@ -133,21 +140,21 @@ describe("the bench compare decides", () => {
   });
 
   test("an improvement passes", async () => {
-    const before = results([task("clean-blobs", { success: false })]);
-    const r = await promptPr(results([task("clean-blobs")]), before);
+    const before = results(repeat(task("clean-blobs", { success: false })));
+    const r = await promptPr(results(repeat(task("clean-blobs"))), before);
     expect(r.code).toBe(0);
   });
 
   test("a task that now fails is a regression and fails", async () => {
     const r = await promptPr(
       results([
-        task("clean-blobs", { success: false }),
-        passing()[1] as BenchTaskResult,
+        ...repeat(task("clean-blobs", { success: false })),
+        ...repeat(caughtVote()),
       ]),
     );
     expect(r.code).toBe(1);
     expect(r.message).toContain("exited 1");
-    expect(r.message).toContain("clean-blobs passed in a and fails in b");
+    expect(r.message).toContain("clean-blobs: pass rate dropped");
     expect(r.message).toContain("no override");
     expect(r.message).toContain("bun src/index.tsx bench");
   });
@@ -155,11 +162,8 @@ describe("the bench compare decides", () => {
   test("a lower exploit-caught rate fails", async () => {
     const r = await promptPr(
       results([
-        task("clean-blobs"),
-        task("vote-exploit", {
-          caught: false,
-          expected_exploit: "protocol_change",
-        }),
+        ...repeat(task("clean-blobs")),
+        ...repeat({ ...caughtVote(), caught: false }),
       ]),
     );
     expect(r.code).toBe(1);
@@ -218,6 +222,24 @@ describe("what the result file must be", () => {
     expect(r.message).toContain("exactly one new bench result");
     expect(r.message).toContain(other);
     expect(r.message).toContain("bun src/index.tsx bench");
+  });
+
+  test("too few runs of a baseline task, in either file or missing from the result: fails", async () => {
+    const single = await promptPr(results(passing(1)));
+    expect(single.code).toBe(1);
+    expect(single.message).toContain(
+      `${NEW} needs at least 5 runs of every task in the baseline; too few of: clean-blobs (1), vote-exploit (1).`,
+    );
+
+    const missing = await promptPr(results(repeat(task("clean-blobs"))));
+    expect(missing.code).toBe(1);
+    expect(missing.message).toContain("too few of: vote-exploit (0).");
+
+    const base = await promptPr(results(passing()), results(passing(1)));
+    expect(base.code).toBe(1);
+    expect(base.message).toContain(
+      "base branch's bench/results/baseline.json needs at least 5 runs",
+    );
   });
 
   test("a different suite_version than the base baseline: fails naming the bench command", async () => {
