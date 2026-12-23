@@ -46,11 +46,13 @@ export interface RunState {
   max_iterations: number;
   workers: number;
   sandbox: "docker" | "none" | "config";
+  /** `--agent` as given: the agents in order, comma separated. Absent in states from before it (claude) */
+  agent?: string;
   pending_hints: number;
   budget?: BudgetStatus;
   /** Set while paused: what changed, and why the last re-lock failed */
   contract_change?: { changes: string; relock_error?: string };
-  /** Set while a Claude usage limit pauses the run: when it carries on (ISO time) */
+  /** Set while a usage limit pauses the run: when it carries on (ISO time) */
   waiting_until?: string;
   end_reason?: RunEndReason;
   ended_at?: string;

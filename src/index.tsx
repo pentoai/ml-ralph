@@ -121,8 +121,9 @@ Set up:
   ml-ralph manual                 The operator manual (also the MCP resource ml-ralph://manual)
 
 Run:
-  ml-ralph start [--max-iterations N] [--workers 1|2] [--sandbox docker|none]
-                                  Start a run in the background
+  ml-ralph start [--max-iterations N] [--workers 1|2] [--sandbox docker|none] [--agent <agent>[,<agent>...]]
+                                  Start a run in the background. Agents: claude (default), codex, pi, opencode, cursor;
+                                  --agent claude,codex uses codex while claude is at its usage limit
   ml-ralph stop                   Stop it and write the report
   ml-ralph continue [--max-iterations N]
                                   Start the last run again with its settings and the iterations it had left
@@ -210,15 +211,29 @@ if (command === "_run") {
     "--max-iterations",
     "--workers",
     "--sandbox",
+    "--agent",
   ]);
   const sandbox = flags.get("--sandbox");
+  const { parseAgents } = await import("./infrastructure/ralph/agent.ts");
+  const agents = parseAgents(flags.get("--agent"));
+  if (!agents.ok) {
+    console.error(agents.error);
+    process.exit(1);
+  }
   const state = await runDaemon({
     projectPath: positional[0] ?? process.cwd(),
     maxIterations: Number(flags.get("--max-iterations") ?? 10),
     workers: Number(flags.get("--workers") ?? 1),
+    agents: agents.agents,
     ...(sandbox === "docker" || sandbox === "none" ? { sandbox } : {}),
   });
   process.exit(state.end_reason === "error" ? 1 : 0);
+}
+
+// One prompt on an ACP agent, printed as claude's stream-json: spawned by the runner and its reviews
+if (command === "_acp") {
+  const { runAcpBridge } = await import("./infrastructure/ralph/acp/bridge.ts");
+  process.exit(await runAcpBridge(rest));
 }
 
 // The MCP server: stdout carries only MCP messages from here on

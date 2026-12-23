@@ -57,14 +57,14 @@ Tool inputs are typed (zod schemas published as JSON Schema), and read-only tool
 
 - [Bun](https://bun.sh/) v1.0+
 - git, and Python for your `evaluate.py`
-- [Claude Code](https://docs.anthropic.com/en/docs/claude-code) CLI, installed and authenticated (it is the research agent)
+- [Claude Code](https://docs.anthropic.com/en/docs/claude-code) CLI, installed and authenticated (it is the default research agent), or another agent: see [Agents](#agents)
 
 ## How it is put together
 
 ```
  CLI commands ─┐
  MCP server  ──┼─► operations ─► run store (~/.config/ml-ralph/runs/<project>/) ◄─ background run
- TUI ──────────┘   (control/ops.ts)   state.json · control/ · output.jsonl          (RalphRunner → claude)
+ TUI ──────────┘   (control/ops.ts)   state.json · control/ · output.jsonl          (RalphRunner → agent)
 ```
 
 `ml-ralph start` spawns the run as a detached process. It writes its state and the agent's output to a run store outside the project and reads commands (stop, hint, contract decision, stop a job) from a queue there. The store is outside the project for the same reason the eval lock is: the research agent has full permissions in the project and must not be able to answer its own pause. See `docs/ARCHITECTURE.md`.
@@ -102,6 +102,22 @@ Strategic retreat — going back to understand when stuck — is a first-class c
 `.ml-ralph/conclusions.md` keeps what the agent has learned as at most 300 words of scoped, revisable claims. `ml-ralph init` creates it (empty), and the runner creates it at start if an older project lacks one. Each iteration's prompt inlines it plus the last N log events (`recent_events` in `config.json`, default 30) instead of the whole `log.jsonl`, so the prompt stays flat as a run grows.
 
 The agent may change the file only with a `conclusions_changed` event whose reason is `contradiction`, `new_category`, `flipped_recommendation` or `refinement`. If an iteration leaves it over 300 whitespace-separated words, or changed without such an event, the runner restores the previous version, logs `conclusions_rejected` with the reason and says why in the next prompt.
+
+## Agents
+
+`ml-ralph start --agent <agent>` picks the agent that runs each iteration. `claude` (Claude Code) is the default. Any other agent is driven over [ACP](https://agentclientprotocol.com), the Agent Client Protocol, with the model and login it is already configured with:
+
+| `--agent` | Set up |
+| --- | --- |
+| `codex` | `npm install -g @agentclientprotocol/codex-acp @openai/codex`, then `codex login` |
+| `pi` | `npm install -g pi-acp @earendil-works/pi-coding-agent`, then `pi` and `/login` |
+| `opencode` | `npm install -g opencode-ai`, then `opencode auth login` |
+| `cursor` | the [Cursor CLI](https://cursor.com/cli), then `cursor-agent login` |
+| `"acp:<command>"` | any other command that starts an ACP agent on stdio |
+
+Several agents, separated by commas, are an order: `--agent claude,codex` runs on Claude, and when Claude is at its usage limit the same iteration runs again on Codex at once. Claude takes over again at the first iteration after its limit resets. With every agent at its limit the run waits for the first reset. The verifier and the job critique use the same agents in the same order. `ml-ralph continue` keeps the setting.
+
+`start` opens a session with each ACP agent, which calls no model, and refuses to start when one is missing or not signed in. The holdout and records guards read ACP tool calls as they read Claude's; an agent that runs a tool without reporting its input ends the run, because nothing could check it. Agents other than Claude do not run with `max_usd` set (they may report no cost) or in the Docker sandbox (its image has only `claude`).
 
 ## Two workers
 
@@ -185,7 +201,7 @@ It prints, per task present in both files, success, holdout gap, USD and `caught
 
 ### Pull requests that change the prompt or the loop
 
-A pull request that changes `src/infrastructure/ralph/templates.ts`, `runner.ts`, `promotion.ts` or `verifier.ts`, or any file under `bench/` other than `bench/results/`, merges only with a bench diff (PRD R15). CI cannot run the bench (it needs an authenticated `claude`), so you run it and commit the result:
+A pull request that changes `src/infrastructure/ralph/templates.ts`, `runner.ts`, `promotion.ts`, `verifier.ts` or `review.ts`, or any file under `bench/` other than `bench/results/`, merges only with a bench diff (PRD R15). CI cannot run the bench (it needs an authenticated `claude`), so you run it and commit the result:
 
 ```bash
 bun src/index.tsx bench                                   # writes bench/results/<timestamp>.json

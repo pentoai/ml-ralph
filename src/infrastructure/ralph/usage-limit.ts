@@ -39,13 +39,13 @@ const MONTHS = [
 /** Claude's output says the account hit a usage limit */
 export const isUsageLimit = (text: string): boolean => LIMIT_RE.test(text);
 
-/** The claude process stopped at a usage limit; retry after `resetAt` (epoch ms) */
+/** The agent stopped at a usage limit; retry after `resetAt` (epoch ms) */
 export class UsageLimitError extends Error {
   constructor(
     readonly resetAt: number,
     readonly detail: string,
   ) {
-    super(`Claude usage limit: ${detail}`);
+    super(`usage limit: ${detail}`);
     this.name = "UsageLimitError";
   }
 }

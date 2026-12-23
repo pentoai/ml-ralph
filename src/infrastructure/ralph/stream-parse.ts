@@ -3,6 +3,7 @@
  * events the runner and the UI show. Pure: no process or file access.
  */
 
+import { type AgentFailure, failureOf } from "./agent-failure.ts";
 import {
   findHoldoutToolUse,
   findStoreToolUse,
@@ -175,6 +176,8 @@ interface ParsedStreamLine {
   recordsAccess?: { toolName: string; store: RunnerStore };
   /** total_cost_usd of a "result" event, when it is a finite non-negative number */
   costUsd?: number;
+  /** Why an ACP agent's turn failed (its bridge's last line) */
+  failure?: AgentFailure;
 }
 
 /**
@@ -204,6 +207,8 @@ export function parseStreamLine(
   }
 
   const record = event as Record<string, unknown>;
+  const failure = failureOf(record);
+  if (failure) return { outputs: [], lastToolCall, failure };
   const access = findHoldoutToolUse(record, needles);
   const storeAccess = findStoreToolUse(record, stores);
   const flag = {

@@ -2,7 +2,7 @@
  * `ml-ralph continue` - start the last run again with the same settings
  *
  * A run that was stopped, crashed, went idle or ran out of budget is continued
- * with one command: the same number of workers and sandbox, and the
+ * with one command: the same number of workers, sandbox and agent, and the
  * iterations it had left. The new run starts from the incumbent, and hints
  * sent since the old one ended go into its first iteration, as with `start`.
  */
@@ -12,7 +12,7 @@ import { isRunLive, type RunState, readRunState } from "./run-store.ts";
 import type { OpResult } from "./setup.ts";
 
 export interface ContinueOptions
-  extends Omit<StartOptions, "workers" | "sandbox"> {
+  extends Omit<StartOptions, "workers" | "sandbox" | "agent"> {
   /** Overrides the iterations the last run had left */
   maxIterations?: number;
 }
@@ -57,6 +57,7 @@ export async function continueRun(
     ...options,
     maxIterations,
     workers: previous.workers,
+    ...(previous.agent ? { agent: previous.agent } : {}),
     ...(previous.sandbox !== "config" ? { sandbox: previous.sandbox } : {}),
   });
   return started.ok ? { ...started, previous } : started;

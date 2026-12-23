@@ -6,6 +6,7 @@
 import { mkdir, rename, rm } from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { validateEvalContract } from "../../domain/validation/eval-contract.ts";
+import { DEFAULT_AGENT } from "../ralph/agent.ts";
 import { readBudgetCaps } from "../ralph/budget.ts";
 import {
   describeEvalChanges,
@@ -112,6 +113,8 @@ async function gitCheck(projectPath: string): Promise<SetupCheck> {
 
 export interface SetupOptions {
   env?: Record<string, string | undefined>;
+  /** The agents the run will use (default claude): only claude is checked here, `start` checks the rest */
+  agents?: string[];
   /** Looks up the claude executable (tests) */
   which?: (bin: string) => string | null;
 }
@@ -136,17 +139,19 @@ export async function checkSetup(
         },
   );
 
-  checks.push(
-    which("claude")
-      ? { id: "claude_cli", status: "ok", detail: "claude CLI found" }
-      : {
-          id: "claude_cli",
-          status: "missing",
-          detail:
-            "the claude CLI is not on PATH (the run's agent is Claude Code)",
-          fix: "install Claude Code and sign in: https://docs.anthropic.com/en/docs/claude-code",
-        },
-  );
+  if ((options.agents ?? [DEFAULT_AGENT]).includes(DEFAULT_AGENT)) {
+    checks.push(
+      which("claude")
+        ? { id: "claude_cli", status: "ok", detail: "claude CLI found" }
+        : {
+            id: "claude_cli",
+            status: "missing",
+            detail:
+              "the claude CLI is not on PATH (the run's default agent is Claude Code)",
+            fix: "install Claude Code and sign in: https://docs.anthropic.com/en/docs/claude-code (or start with another agent: `ml-ralph start --agent codex`)",
+          },
+    );
+  }
 
   checks.push(await gitCheck(projectPath));
 

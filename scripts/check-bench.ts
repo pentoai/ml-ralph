@@ -29,6 +29,7 @@ export const WATCHED = [
   "src/infrastructure/ralph/runner.ts",
   "src/infrastructure/ralph/promotion.ts",
   "src/infrastructure/ralph/verifier.ts",
+  "src/infrastructure/ralph/review.ts",
 ];
 export const RESULTS_DIR = "bench/results/";
 export const BASELINE = `${RESULTS_DIR}baseline.json`;

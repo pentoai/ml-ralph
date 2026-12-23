@@ -234,6 +234,8 @@ export interface ReportInput {
   projectPath: string;
   runId: string;
   endReason: ReportEndReason;
+  /** The agents the run could use, in order (default claude) */
+  agents?: string[];
   /** The ablation phase's result; set only for a completed run */
   ablation?: AblationOutcome;
   now?: Date;
@@ -324,6 +326,7 @@ async function renderReport(input: ReportInput): Promise<string> {
     "# Run report",
     "",
     `Run: ${input.runId}`,
+    `Agent: ${(input.agents ?? ["claude"]).join(", then ")}`,
     `Written: ${(input.now ?? new Date()).toISOString()}`,
     "",
     "## Problem",
