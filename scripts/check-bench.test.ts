@@ -90,7 +90,10 @@ describe("which changes need a bench result", () => {
     const r = await checkBench([path], io({}, { [BASELINE]: BASE_BASELINE }));
     expect(r.code).toBe(1);
     expect(r.message).toContain("needs a bench result");
-    expect(r.message).toContain("bun src/index.tsx bench");
+    expect(r.message).toContain("bun src/index.tsx bench --baseline");
+    expect(r.message).toContain(
+      "pull request of its own that touches only bench/results/",
+    );
   });
 
   test("a changed baseline alone is not a new result", async () => {
