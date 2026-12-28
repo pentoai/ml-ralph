@@ -47,8 +47,8 @@ claude mcp add ml-ralph -- bunx @pentoai/ml-ralph mcp
 
 | | |
 |---|---|
-| **Tools** | `status`, `init`, `approve`, `set_holdout`, `start`, `stop`, `hint`, `results`, `events`, `output`, `report`, `jobs`, `stop_job`, `tail_job`, `resolve_contract_change` |
-| **Resources** | `ml-ralph://manual`, `status`, `results`, `prd`, `contract`, `conclusions`, `kanban`, `report` |
+| **Tools** | `status`, `init`, `approve`, `set_holdout`, `start`, `continue`, `stop`, `hint`, `results`, `events`, `output`, `report`, `reproduce`, `jobs`, `stop_job`, `tail_job`, `pods`, `stop_pods`, `snapshot`, `board`, `submit`, `resolve_contract_change` |
+| **Resources** (`ml-ralph://<name>`) | `manual`, `status`, `results`, `prd`, `contract`, `conclusions`, `kanban`, `report` |
 | **Prompts** | `setup`, `monitor`, `report` |
 
 Tool inputs are typed (zod schemas published as JSON Schema), and read-only tools are annotated as such. Every tool takes an optional `project_path`; the default is the directory the server was started in (or `--project <path>`). The agent you operate ml-ralph with is the *operator*; the research itself is done by a separate Claude Code session the runner spawns. Control commands and tools (`start`, `stop`, `approve`, `holdout set`, `hint`, `contract`) are refused inside that research session.
