@@ -92,7 +92,18 @@ The manual (`control/manual.ts`, also `ml-ralph manual`) is the operator's docum
 
 ### What `results` may say
 
-`getResults` reads scores only from the runner's `metrics.json` files and its own `eval` and `promotion` events. Numbers the research agent reported in `experiment` events are never repeated, and a holdout score appears only through the `run_complete` event, so a mid-run `results` call cannot leak it to an agent that reads the output.
+`getResults` reads scores only from the runner's `metrics.json` files and its own `eval` and `promotion` events. Numbers the research agent reported in `experiment` events are never repeated, and a holdout score appears only on a completion the records back, so a mid-run `results` call cannot leak a rejected candidate's score to an agent that reads the output.
+
+`completion` is chosen by `readCompletion` (`control/completion.ts`). The agent can append to `log.jsonl`, so the completion events there are walked newest first over the whole log, and a `run_complete` line is returned only when all of this holds for its `eval_id`:
+
+1. `evaluate.py` and `contract.json` match the eval lock (`readLockedEval`); the thresholds and the direction come from that contract.
+2. The eval's `metrics.json` in the records store is `ok` and carries the lock's two hashes.
+3. The holdout record (`~/.config/ml-ralph/holdout/<id>/<eval_id>.json`) is `ok`, its score meets `success_threshold`, and the gap to the eval's mean is within `holdout_gap_threshold`.
+4. The verifier record named by the line's `verifier_id` has verdict `approve`.
+
+The returned scores are the ones in those records, never the line's. A line that fails is skipped and the next older completion event is tried; `completion` is `null` when none qualifies. A completion whose records are missing (also after the project moved, since records are keyed by its path) or were made under an older eval lock is therefore no longer shown.
+
+**Limits.** `completion_rejected` and `completion_blocked` have no record of their own, so they still come from `log.jsonl`: a forged one is shown and hides an older completion. They are cut down to `type`, `ts`, `eval_id` and the reason code, so a score or free text on the line is dropped. A verifier record does not name its eval, so only its verdict is checked: a forged line can cite the approval of another candidate, though it still needs an eval and a holdout record that pass (`ml-ralph bench` also scores the holdout of an incumbent that no gate completed, so such an eval can qualify). `ml-ralph events`, the TUI's research log and `report.md` read `log.jsonl` without these checks.
 
 ## The `.ml-ralph/` Files
 

@@ -133,6 +133,16 @@ The run ends with a `run_complete` event (eval id, search score, holdout score, 
 
 Otherwise the run continues. A failed check logs `completion_rejected` with reason `verifier_rejected`, `holdout_failed` or `overfitting_gap`; the agent's next prompt gets the verdict and one line of reason, with no scores. A check that could not run (verifier error or timeout, unreadable holdout, no `holdout_path`) logs `completion_blocked` with the error or reason `holdout_not_configured`, and the agent output (`ml-ralph logs`, the TUI) shows it (`Completion blocked for <eval_id>: holdout_not_configured (...)`; the `completion gate` tests in `src/infrastructure/ralph/runner.test.ts` assert that line). The check runs again only on a later promotion.
 
+`ml-ralph results` (also `--json`, the MCP `results` tool and the `ml-ralph://results` resource) shows a run as completed only when the runner's records outside the project back the `run_complete` line in `log.jsonl`, since the agent can append to that file. For the line's `eval_id` there must be:
+
+- an `ok` eval scored under the current eval lock, with the eval files still matching the lock;
+- an `ok` holdout record whose score meets `success_threshold`, with a gap within `holdout_gap_threshold`;
+- an approving verifier record under the line's `verifier_id`.
+
+The scores shown come from those records. A `run_complete` line that fails a check is skipped and the completion event before it is tried; with none left, no completion is shown. So a completion whose records are missing (deleted, or the project was moved: records are kept by project path) or were made under an older eval lock is no longer shown.
+
+Two limits. `completion_rejected` and `completion_blocked` still come from `log.jsonl`, unchecked, and are shown with only their type, time, eval id and reason code. And a verifier record does not name the eval it judged, so only its verdict is checked.
+
 ## Run budgets
 
 By default a run is limited only by the iteration count. Add any of these optional keys to `.ml-ralph/config.json` to cap it further; an unset key is not enforced.

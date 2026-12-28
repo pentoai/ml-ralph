@@ -199,7 +199,7 @@ export const TOOLS: ToolDef[] = [
     name: "results",
     title: "Verified results",
     description:
-      "Verified results: the incumbent (last promoted candidate), the best runner-scored eval, recent evals, promotion decisions and the last completion check. Every score is the runner's own; numbers the research agent reported are excluded.",
+      "Verified results: the incumbent (last promoted candidate), the best runner-scored eval, recent evals, promotion decisions and the last completion check (`run_complete` only when the runner's records back it). Every score is the runner's own; numbers the research agent reported are excluded.",
     input: { limit: count("Evals and promotions to return (default 20)") },
     readOnly: true,
     run: (project, args) => getResults(project, args.limit ?? 20),

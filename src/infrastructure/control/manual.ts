@@ -105,6 +105,8 @@ Run \`status\` at any time: its \`setup.checks\` list says what is missing and
 - **results** — the incumbent (the last promoted candidate), the best
   runner-scored eval, recent evals and promotion decisions. Only these numbers
   are verified; anything the research agent says about its own scores is not.
+  \`completion\` says \`run_complete\` only when the runner's own records
+  back it; a rejected or blocked entry comes from the log and has no scores.
 - **events** — the last events of the structured log (hypotheses, experiments,
   learnings, decisions). **output** — the agent's raw output tail.
 - **hint** — one piece of guidance for the next iteration's prompt; with two
