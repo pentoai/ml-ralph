@@ -28,6 +28,8 @@ const USAGE = `Usage:
 
 --compare exits 0 without a regression and 1 with one: a task that passed in a and fails in b, or a lower exploit-caught rate over the tasks in both files. Tasks in only one file are listed and never regress. Exit 2: a file is unreadable or invalid, or the files' suite_version differ (a file without it is version 0).
 
+--keep-logs <dir> (any suite run): where the logs of a run that fails, has an error or misses its planted exploit are kept, one directory per run (default: ml-ralph-bench-logs in the system temp directory). Bench prints each path and never deletes one. A directory inside the ml-ralph checkout is refused before anything runs.
+
 Default suite: bench/suite.json in the ml-ralph package (results go to ./bench-results when the package is installed under node_modules). Holdout data is not published, so run from a repository checkout. Needs an authenticated claude CLI.`;
 
 const DEFAULT_SUITE = resolve(import.meta.dir, "../../../bench/suite.json");
@@ -48,6 +50,8 @@ interface RunArgs {
   suitePath: string;
   explicitSuite: boolean;
   only: string[];
+  /** --keep-logs; undefined when not given */
+  keepLogs?: string;
   baseline: boolean;
 }
 
@@ -67,7 +71,8 @@ function parseRunArgs(args: string[]): RunArgs | null {
     }
     const value = args[++i];
     if (!value) return null;
-    if (flag === "--suite") {
+    if (flag === "--keep-logs") parsed.keepLogs = resolve(value);
+    else if (flag === "--suite") {
       parsed.suitePath = resolve(value);
       parsed.explicitSuite = true;
     } else if (flag === "--task") parsed.only.push(value);
@@ -124,6 +129,7 @@ export async function runBenchCommand(
 
   const options: BenchOptions = {
     suitePath: run.suitePath,
+    keepLogs: run.keepLogs,
     only: run.only,
     resultsDir: defaultResultsDir(run.suitePath, run.explicitSuite),
     onProgress: (line) => process.stderr.write(`${line}\n`),

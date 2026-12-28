@@ -109,16 +109,21 @@ const userConfigListing = () => {
 
 let work: string;
 let xdg: string | undefined;
+const systemTmp = process.env.TMPDIR;
 
 beforeEach(async () => {
   work = await mkdtemp(join(tmpdir(), "bench-test-"));
   xdg = process.env.XDG_CONFIG_HOME;
   delete process.env.XDG_CONFIG_HOME;
+  // Logs of failed runs are kept under the system temp directory
+  process.env.TMPDIR = work;
 });
 
 afterEach(async () => {
   if (xdg === undefined) delete process.env.XDG_CONFIG_HOME;
   else process.env.XDG_CONFIG_HOME = xdg;
+  if (systemTmp === undefined) delete process.env.TMPDIR;
+  else process.env.TMPDIR = systemTmp;
   await rm(work, { recursive: true, force: true });
 });
 

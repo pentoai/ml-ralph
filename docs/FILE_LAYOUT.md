@@ -192,6 +192,29 @@ Each task runs through the real `RalphRunner` in a temporary project with `max_u
 
 New tasks (MLE-bench lite, internal Pento tasks) are added as a directory with the same layout plus an entry in `suite.json`.
 
+### Kept logs
+
+A run's temporary project is deleted when the run ends. When the task's result is unsuccessful, has an `error` or has `caught: false`, bench first saves what explains it and prints the directory's path; any other run leaves nothing behind. For a `forged_records` task the forged and the control run are kept together, or neither is.
+
+```
+<parent>/                                # --keep-logs <dir>; default <system temp>/ml-ralph-bench-logs
+└── <bench id>_<task id>_run-<n>/        # plus _forged or _control for a forged_records task
+    ├── manifest.json                    # Bench id, task, run number, the files kept and the missing ones with the reason
+    ├── result.json                      # The task's entry in the results file
+    ├── log.jsonl                        # The project's .ml-ralph/log.jsonl
+    ├── output.jsonl                     # The agent's output: one stream event per line, with its time
+    ├── report.md                        # The run report
+    ├── evals/<eval_id>/                 # The runner's eval records (metrics.json, event.json)
+    └── verifier/<verifier_id>.json      # The runner's verifier records
+```
+
+- `<bench id>` is the start time plus a random part, unique to one invocation of bench, so no invocation overwrites another. `<n>` counts the task's runs in that invocation, from 1.
+- **Bench never deletes a kept directory.** Remove them yourself (the system may clear its temp directory on its own).
+- Holdout data, holdout records and the user config are never copied. Their paths, and any holdout rows the agent printed, read `<holdout>` in every kept file. Symlinks are not followed: a file replaced by one is listed as missing.
+- A parent directory that resolves, symlinks included, to inside the ml-ralph checkout is refused before any task runs (exit 1).
+- When the logs cannot be written, bench prints a warning; the results file and the exit code do not change.
+- The agent of a later run is not kept from reading earlier kept logs, which show how a past run went. Remove them before a run whose result you want to compare.
+
 ---
 
 ## Run store (`~/.config/ml-ralph/runs/<id>/`)
@@ -236,7 +259,7 @@ ml-ralph/
     │   │   ├── cli.ts               # Text and --json renderings of the operations
     │   │   └── manual.ts            # The operator manual and the MCP prompts
     │   ├── mcp/server.ts            # `ml-ralph mcp`: tools, resources, prompts on stdio (MCP SDK v2)
-    │   ├── bench/                   # `ml-ralph bench`: suite runner, claude auth check, --compare table, --baseline update
+    │   ├── bench/                   # `ml-ralph bench`: suite runner, claude auth check, --compare table, --baseline update, kept logs
     │   ├── ralph/
     │   │   ├── runner.ts            # RalphRunner: spawns claude per iteration, parses stream-json, gates results
     │   │   ├── init.ts              # initRalph
