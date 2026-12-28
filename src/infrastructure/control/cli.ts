@@ -174,9 +174,13 @@ function renderResults(r: ResultsReport): string {
   }
   if (r.completion) {
     const c = r.completion;
-    lines.push(
-      `Completion  ${String(c.type)}${c.reason ? `: ${String(c.reason)}` : ""}${c.type === "run_complete" ? ` (search ${String(c.search_score)}, holdout ${String(c.holdout_score)})` : ""}`,
-    );
+    const detail =
+      c.type === "run_complete"
+        ? ` (search ${c.search_score}, holdout ${c.holdout_score})`
+        : c.reason
+          ? `: ${c.reason}`
+          : "";
+    lines.push(`Completion  ${c.type}${detail}`);
   }
   if (r.report_path) lines.push(`Report      ${r.report_path}`);
   return lines.join("\n");

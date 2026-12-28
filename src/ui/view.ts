@@ -182,7 +182,7 @@ export function resultLines(results: ResultsReport | null): Line[] {
     const c = results.completion;
     out.push(
       line(
-        `Completion ${String(c.type).replace("completion_", "")}${c.reason ? `: ${String(c.reason)}` : ""}`,
+        `Completion ${c.type.replace("completion_", "")}${c.type !== "run_complete" && c.reason ? `: ${c.reason}` : ""}`,
         c.type === "run_complete" ? colors.accentGreen : colors.accentYellow,
       ),
     );

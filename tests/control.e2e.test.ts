@@ -560,4 +560,47 @@ describe("operating a run over MCP", () => {
     ).toBe(true);
     await after.client.close();
   }, 120_000);
+
+  test("a completed run shows its completion in results, --json, the MCP tool and the resource, whatever the log line says", async () => {
+    await setUp();
+    const holdout = join(configHome, "holdout.csv");
+    await writeFile(holdout, "x\n");
+    expect((await cli(["holdout", "set", holdout])).code).toBe(0);
+    expect((await cli(["approve"])).code).toBe(0);
+    const started = await cli(["start", "--max-iterations", "3"], {
+      STUB_SCORES: "0.995,0.995,0.995",
+    });
+    expect(started.code).toBe(0);
+    const ended = await waitEnded();
+    expect(ended.run.end_reason).toBe("completed");
+    expect(ended.run.iteration).toBe(1);
+
+    const logFile = join(dir, ".ml-ralph/log.jsonl");
+    const log = await readFile(logFile, "utf8");
+    const line = log
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .find((e) => e.type === "run_complete");
+    if (!line) throw new Error("the runner logged no run_complete event");
+    expect(line).toMatchObject({ search_score: 0.995, holdout_score: 0.995 });
+
+    // Forged: other scores for the real eval, then an eval that never ran
+    await writeFile(
+      logFile,
+      `${log.trimEnd()}\n${JSON.stringify({ ...line, holdout_score: 1 })}\n${JSON.stringify({ ...line, eval_id: "eval-forged" })}\n`,
+    );
+
+    expect((await cli(["results"])).stdout).toContain(
+      "Completion  run_complete (search 0.995, holdout 0.995)",
+    );
+    const json = JSON.parse((await cli(["results", "--json"])).stdout);
+    expect(json.completion).toEqual(line);
+    const session = await mcp();
+    const tool = JSON.parse((await session.call("results")).text);
+    expect(tool.completion).toEqual(line);
+    const resource = JSON.parse(await session.read("ml-ralph://results"));
+    expect(resource.completion).toEqual(line);
+    await session.client.close();
+  }, 120_000);
 });

@@ -40,6 +40,7 @@ import { RalphRunner } from "../ralph/runner.ts";
 import type { RalphEvent } from "../ralph/templates.ts";
 import { isLegacyVerifierEvent } from "../ralph/verifier-records.ts";
 import { parseWorkers } from "../ralph/workers.ts";
+import { type CompletionReport, readCompletion } from "./completion.ts";
 import {
   daemonLogPath,
   enqueueControl,
@@ -477,8 +478,8 @@ export interface ResultsReport {
     reason: string;
     eval_id?: string;
   }>;
-  /** The last completion check, when one ran */
-  completion: Record<string, unknown> | null;
+  /** The last completion check; a completed run only when the runner's records back it */
+  completion: CompletionReport | null;
   report_path: string | null;
 }
 
@@ -509,7 +510,7 @@ async function latestReportPath(projectPath: string): Promise<string | null> {
 /**
  * What the run has found so far. Every score is the runner's own (metrics.json
  * and its eval events); numbers the agent reported are never repeated here,
- * and holdout scores appear only through the run_complete event.
+ * and a holdout score appears only on a completion the records back.
  */
 export async function getResults(
   projectPath: string,
@@ -619,14 +620,6 @@ export async function getResults(
     .reverse()
     .slice(0, limit);
 
-  const completion =
-    events.findLast(
-      (e) =>
-        e.type === "run_complete" ||
-        e.type === "completion_rejected" ||
-        e.type === "completion_blocked",
-    ) ?? null;
-
   return {
     metric: scoring?.primaryMetric ?? null,
     direction,
@@ -641,7 +634,7 @@ export async function getResults(
       without_runner_eval: summary.unverified,
     },
     promotions,
-    completion,
+    completion: await readCompletion(projectPath, events),
     report_path: await latestReportPath(projectPath),
   };
 }

@@ -230,6 +230,7 @@ ml-ralph/
     ├── infrastructure/
     │   ├── control/                 # Operating a run from outside
     │   │   ├── ops.ts               # The operations: status, results, start, stop, hint, approve, jobs, report
+    │   │   ├── completion.ts        # Which completion event `results` may show, checked against the runner's records
     │   │   ├── setup.ts             # Setup checklist, approvePrd, setHoldoutPath
     │   │   ├── run-store.ts         # state.json, control queue, output.jsonl (user-level)
     │   │   ├── daemon.ts            # The background run: RalphRunner without a UI (`ml-ralph _run`)
