@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { runControlCommand } from "../control/cli.ts";
 import { ITERATION_ENV } from "../ralph/budget.ts";
+import { projectKey } from "../ralph/lock-store.ts";
+import { evalsDir, incumbentFile } from "../ralph/records.ts";
+import { type ReportEndReason, writeReport } from "../ralph/report.ts";
 import { createMcpServer, RESOURCES, TOOLS } from "./server.ts";
 
 let project: string;
@@ -256,5 +260,120 @@ describe("MCP resources and prompts", () => {
         .then(() => "got")
         .catch(() => "refused"),
     ).toBe("refused");
+  });
+});
+
+describe("the withheld holdout score", () => {
+  const WITHHELD = "- Holdout score: withheld (run not complete)";
+  const recordFile = async (evalId: string) =>
+    join(
+      process.env.XDG_CONFIG_HOME as string,
+      "ml-ralph/holdout",
+      await projectKey(project),
+      `${evalId}.json`,
+    );
+  /** A run whose incumbent e1 was scored on the holdout and that ended with `endReason`; returns report.md's path */
+  const endedRun = async (endReason: ReportEndReason, problem = "churn") => {
+    await Bun.write(
+      join(project, ".ml-ralph/prd.json"),
+      JSON.stringify({ problem }),
+    );
+    await Bun.write(
+      join(await evalsDir(project), "e1/metrics.json"),
+      JSON.stringify({ eval_id: "e1", status: "ok", mean: 0.85, std: 0.01 }),
+    );
+    await Bun.write(
+      await incumbentFile(project),
+      JSON.stringify({
+        eval_id: "e1",
+        candidate: "sub.csv",
+        ref: "d".repeat(40),
+        verifier_id: "v1",
+        promoted_at: "now",
+      }),
+    );
+    await Bun.write(
+      await recordFile("e1"),
+      JSON.stringify({ status: "ok", score: 0.77, gap: 0.0812 }),
+    );
+    return writeReport({ projectPath: project, runId: "run-1", endReason });
+  };
+  /** The report through each surface: the CLI command, the MCP tool and the MCP resource */
+  const surfaces = async () => {
+    const cli = await runControlCommand("report", [], project);
+    expect(cli.code).toBe(0);
+    const tool = await callTool("report");
+    expect(tool.isError).toBe(false);
+    const { contents } = await client.readResource({
+      uri: "ml-ralph://report",
+    });
+    return [
+      cli.stdout,
+      (JSON.parse(tool.text) as { text: string }).text,
+      (contents[0] as { text: string }).text,
+    ];
+  };
+
+  test("the operator gets the score and gap on all three surfaces, and no project file is written", async () => {
+    const path = await endedRun("max_iterations");
+    const stored = await Bun.file(path).text();
+    const listFiles = async () =>
+      (await readdir(project, { recursive: true })).sort();
+    const files = await listFiles();
+    for (const text of await surfaces()) {
+      expect(text).toContain(
+        [
+          WITHHELD,
+          "- Withheld holdout score (not in report.md): 0.77",
+          "- Withheld holdout gap (not in report.md): 0.0812",
+          `- SHA: ${"d".repeat(40)}`,
+        ].join("\n"),
+      );
+    }
+    expect(await Bun.file(path).text()).toBe(stored);
+    expect(stored).not.toContain("0.77");
+    expect(await listFiles()).toEqual(files);
+  });
+
+  test("the score is the one of the eval the report names, not of a later incumbent", async () => {
+    await endedRun("budget_exhausted");
+    const file = Bun.file(await incumbentFile(project));
+    await Bun.write(
+      file,
+      JSON.stringify({ ...(await file.json()), eval_id: "e2" }),
+    );
+    await Bun.write(
+      await recordFile("e2"),
+      JSON.stringify({ status: "ok", score: 0.66, gap: 0.2 }),
+    );
+    for (const text of await surfaces()) {
+      expect(text).toContain("(not in report.md): 0.77");
+      expect(text).not.toContain("0.66");
+    }
+  });
+
+  test("a missing record still returns the report and says the score is unavailable", async () => {
+    await endedRun("max_iterations");
+    await rm(await recordFile("e1"));
+    for (const text of await surfaces()) {
+      expect(text).toContain("End reason: max_iterations");
+      expect(text).toContain(
+        `${WITHHELD}\n- Withheld holdout score: unavailable (`,
+      );
+      expect(text).not.toContain("Withheld holdout gap");
+    }
+  });
+
+  test("inside a run's agent session all three return report.md exactly as stored", async () => {
+    const stored = await Bun.file(await endedRun("max_iterations")).text();
+    process.env[ITERATION_ENV] = "3";
+    expect(await surfaces()).toEqual([stored, stored, stored]);
+  });
+
+  test("a completed run's report is returned as stored, whatever its problem text says", async () => {
+    const path = await endedRun("run_complete", WITHHELD);
+    const stored = await Bun.file(path).text();
+    expect(stored).toContain("- Holdout score: 0.77");
+    expect(await surfaces()).toEqual([stored, stored, stored]);
   });
 });

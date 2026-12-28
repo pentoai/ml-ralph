@@ -72,7 +72,7 @@ ml-ralph stop
 
 The run is a background process: closing the terminal does not stop it. `ml-ralph tui` shows the same information live, with keys for the same actions.
 
-When the run ends, `ml-ralph report` prints `.ml-ralph/reports/<run id>/report.md`, and the best commit is tagged `ralph/best`. Read the end reason first: `completed` means the verifier approved and the holdout confirmed the result; `max_iterations` and `budget_exhausted` mean it did not get there.
+When the run ends, `ml-ralph report` prints `.ml-ralph/reports/<run id>/report.md`, and the best commit is tagged `ralph/best`. Read the end reason first: `completed` means the verifier approved and the holdout confirmed the result; `max_iterations` and `budget_exhausted` mean it did not get there. For a run that did not complete, the file withholds the holdout score, since the research agent can read it if you continue the run; `ml-ralph report` adds the score and gap for you.
 
 ### Track several runs and a leaderboard
 

@@ -233,7 +233,7 @@ export const TOOLS: ToolDef[] = [
     name: "report",
     title: "Run report",
     description:
-      "The last run report (report.md): problem, end reason, the incumbent's search and holdout scores and commit, one claim per runner eval. Written when a run ends.",
+      "The last run report (report.md): problem, end reason, the incumbent's search and holdout scores and commit, one claim per runner eval. Written when a run ends. When the run did not complete, report.md withholds the holdout score and this tool adds it (and the gap) for you, the operator: never write either into the project or a hint.",
     readOnly: true,
     run: async (project) => unwrap(await readReport(project)),
   }),
@@ -457,7 +457,8 @@ export const RESOURCES: ResourceDef[] = [
     name: "report",
     uri: "ml-ralph://report",
     title: "Last run report",
-    description: "report.md of the last run that ended",
+    description:
+      "report.md of the last run that ended, plus the holdout score and gap it withholds when the run did not complete (for the operator: never write them into the project or a hint)",
     mimeType: "text/markdown",
     read: async (project) => {
       const report = await readReport(project);
