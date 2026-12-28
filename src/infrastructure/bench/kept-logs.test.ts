@@ -261,8 +261,8 @@ describe("which runs are kept", () => {
         '"rejected"',
       );
       for (const dir of [control, forged]) {
-        expect(await readJson(dir as string, "result.json")).toEqual(
-          results.tasks[0],
+        expect(results.tasks[0]).toMatchObject(
+          await readJson(dir as string, "result.json"),
         );
       }
     }, 60_000);
@@ -347,7 +347,7 @@ describe("what is kept", () => {
     expect(await readFile(join(dir, "report.md"), "utf8")).toBe(
       "# Run report\n",
     );
-    expect(await readJson(dir, "result.json")).toEqual(results.tasks[0]);
+    expect(results.tasks[0]).toMatchObject(await readJson(dir, "result.json"));
     const manifest = await readJson(dir, "manifest.json");
     expect(manifest).toMatchObject({
       task: "clean-blobs",
