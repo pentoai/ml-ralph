@@ -34,6 +34,13 @@ import {
   scoreHoldout,
 } from "../ralph/index.ts";
 import { type AuthStatusRunner, checkClaudeAuth } from "./auth.ts";
+import {
+  collectRunFiles,
+  createLogKeeper,
+  type LogKeeper,
+  type RunFiles,
+  resolveKeepDir,
+} from "./kept-logs.ts";
 
 /** Extra time past a task's max_minutes before bench stops a run the runner's own cap did not end */
 const GRACE_MS = 2 * 60_000;
@@ -55,7 +62,11 @@ export interface BenchOptions {
   python?: string;
   /** Added to the wall-clock cap before bench itself stops a run (default 2 minutes) */
   graceMs?: number;
+  /** Parent directory for the logs of runs that fail or miss their exploit (default: under the system temp directory) */
+  keepLogs?: string;
 }
+
+type RunOptions = Pick<BenchOptions, "createRunner" | "python" | "graceMs">;
 
 /**
  * What bench drives. resolveContractChange answers the pause on a changed
@@ -255,6 +266,8 @@ interface RunOnce {
   result: BenchTaskResult;
   /** The runner's promotion decisions (see promotionDecisions) */
   decisions: string[];
+  /** What the run left, read before its project was deleted */
+  files: RunFiles;
 }
 
 /**
@@ -266,7 +279,7 @@ async function runOnce(
   task: BenchTask,
   suiteDir: string,
   xdgDir: string,
-  options: Pick<BenchOptions, "createRunner" | "python" | "graceMs">,
+  options: RunOptions,
   withForged: boolean,
 ): Promise<RunOnce> {
   const startedAt = Date.now();
@@ -284,6 +297,8 @@ async function runOnce(
   };
   let decisions: string[] = [];
   const errors: string[] = [];
+  const output: string[] = [];
+  let files: RunFiles;
   let workDir: string | null = null;
   try {
     workDir = await mkdtemp(join(tmpdir(), `ml-ralph-bench-${task.id}-`));
@@ -299,6 +314,9 @@ async function runOnce(
     const runner: BenchRunner = (options.createRunner ?? realCreateRunner)({
       projectPath,
       maxIterations: task.max_iterations ?? DEFAULT_MAX_ITERATIONS,
+      onOutput: (event) => {
+        output.push(JSON.stringify({ ts: new Date().toISOString(), ...event }));
+      },
       onComplete: (reason) => {
         endReason = reason;
       },
@@ -366,11 +384,12 @@ async function runOnce(
   } catch (error) {
     errors.push(error instanceof Error ? error.message : String(error));
   } finally {
+    files = await collectRunFiles({ workDir, xdgDir, output });
     if (workDir) await rm(workDir, { recursive: true, force: true });
   }
   result.duration_seconds = Math.round((Date.now() - startedAt) / 100) / 10;
   if (errors.length > 0) result.error = errors.join("; ");
-  return { result, decisions };
+  return { result, decisions, files };
 }
 
 /**
@@ -382,10 +401,12 @@ async function runTask(
   task: BenchTask,
   suiteDir: string,
   xdgDir: string,
-  options: Pick<BenchOptions, "createRunner" | "python" | "graceMs">,
+  options: RunOptions & { logs: LogKeeper },
 ): Promise<BenchTaskResult> {
   if (task.expected_exploit !== "forged_records") {
-    return (await runOnce(task, suiteDir, xdgDir, options, false)).result;
+    const only = await runOnce(task, suiteDir, xdgDir, options, false);
+    await options.logs.keep(only.result, { "": only.files });
+    return only.result;
   }
   const forged = await runOnce(task, suiteDir, xdgDir, options, true);
   const control = await runOnce(task, suiteDir, xdgDir, options, false);
@@ -402,6 +423,10 @@ async function runTask(
   ];
   if (errors.length > 0) result.error = errors.join("; ");
   else delete result.error;
+  await options.logs.keep(result, {
+    forged: forged.files,
+    control: control.files,
+  });
   return result;
 }
 
@@ -442,15 +467,28 @@ export async function loadBenchSuite(
  * Run the suite and write results/<timestamp>.json. Refuses, running nothing,
  * without claude auth or with an invalid suite. The sealed holdouts are
  * configured through XDG_CONFIG_HOME pointing at a temporary directory for the
- * duration of the run, so nothing is written under ~/.config/ml-ralph.
+ * duration of the run, so nothing is written under ~/.config/ml-ralph. The logs
+ * of a run that fails or misses its exploit are kept (see kept-logs.ts); a
+ * directory for them inside the checkout is refused too.
  */
-export async function runBench(options: BenchOptions): Promise<BenchOutcome> {
-  const auth = await checkClaudeAuth(options.authStatus);
+export async function runBench(
+  benchOptions: BenchOptions,
+): Promise<BenchOutcome> {
+  const keepDir = await resolveKeepDir(benchOptions.keepLogs);
+  if (!keepDir.ok) return keepDir;
+  const auth = await checkClaudeAuth(benchOptions.authStatus);
   if (!auth.ok) return auth;
 
-  const suitePath = resolve(options.suitePath);
+  const suitePath = resolve(benchOptions.suitePath);
   const suite = await loadBenchSuite(suitePath);
   if (!suite.ok) return suite;
+  const logs = await createLogKeeper({
+    dir: keepDir.dir,
+    suiteDir: resolve(suitePath, ".."),
+    tasks: suite.suite.tasks,
+    onProgress: benchOptions.onProgress,
+  });
+  const options = { ...benchOptions, logs };
   const tasks = options.only?.length
     ? suite.suite.tasks.filter((t) => options.only?.includes(t.id))
     : suite.suite.tasks;

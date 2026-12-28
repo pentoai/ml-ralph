@@ -46,7 +46,14 @@ afterEach(async () => {
 /** `bench --baseline` on a one-task suite whose stubbed run promotes nothing (success: false) */
 const bench = (...args: string[]) =>
   runBenchCommand(
-    ["--baseline", "--suite", join(work, "suite.json"), ...args],
+    [
+      "--baseline",
+      "--suite",
+      join(work, "suite.json"),
+      "--keep-logs",
+      join(work, "logs"),
+      ...args,
+    ],
     {
       authStatus: async () => ({ code: 0, stdout: '{"loggedIn": true}' }),
       onProgress: () => {
