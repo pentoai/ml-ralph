@@ -1,7 +1,9 @@
 /**
  * report.md - the short, auditable record the runner writes when a run ends,
  * built only from its own records: log.jsonl, and the incumbent.json and
- * metrics.json kept in the records store outside the project (records.ts)
+ * metrics.json kept in the records store outside the project (records.ts).
+ * The agent can read report.md once the run goes on (`ml-ralph continue`), so
+ * it carries the sealed holdout score only when the run completed.
  */
 
 import type { AblationOutcome, AblationRow } from "./ablation.ts";
@@ -30,6 +32,7 @@ export type ReportEndReason =
 export const REPORTS_DIR = ".ml-ralph/reports";
 const NO_PROMOTION_LINE = "no candidate was promoted";
 const NOT_SCORED = "not scored";
+const WITHHELD = "withheld (run not complete)";
 const MAX_CLAIM_CHARS = 300;
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
@@ -285,8 +288,33 @@ function verifierVerdictLines(
   return lines;
 }
 
+/**
+ * The incumbent's holdout score as report.md may state it. Only the runner's
+ * own end reason unlocks the number: the agent can write log.jsonl, so a
+ * run_complete line there proves nothing.
+ */
+async function holdoutText(
+  projectPath: string,
+  evalId: string,
+  endReason: ReportEndReason,
+  events: LogEvent[],
+): Promise<string> {
+  const recorded = await readHoldoutScore(projectPath, evalId).catch(
+    () => null,
+  );
+  if (endReason !== "run_complete") return recorded ? WITHHELD : NOT_SCORED;
+  const done = events.findLast(
+    (e) => e.type === "run_complete" && e.eval_id === evalId,
+  );
+  const score = isNumber(done?.holdout_score)
+    ? done.holdout_score
+    : recorded?.score;
+  return score === undefined ? NOT_SCORED : String(score);
+}
+
 async function incumbentLines(
   projectPath: string,
+  endReason: ReportEndReason,
   events: LogEvent[],
 ): Promise<string[]> {
   const read = await readIncumbent(projectPath);
@@ -298,14 +326,12 @@ async function incumbentLines(
   const metrics = await readEvalMetrics(projectPath, incumbent.eval_id);
   const search =
     metrics?.status === "ok" ? String(metrics.mean) : "not available";
-  // A completed run logged its holdout score; any other run that scored the holdout left the runner's own record
-  const done = events.findLast(
-    (e) => e.type === "run_complete" && e.eval_id === incumbent.eval_id,
+  const holdout = await holdoutText(
+    projectPath,
+    incumbent.eval_id,
+    endReason,
+    events,
   );
-  const scored = isNumber(done?.holdout_score)
-    ? done.holdout_score
-    : await readHoldoutScore(projectPath, incumbent.eval_id).catch(() => null);
-  const holdout = scored === null ? NOT_SCORED : String(scored);
   return [
     `- Incumbent eval: ${incumbent.eval_id}`,
     `- Search score: ${search}`,
@@ -333,7 +359,7 @@ async function renderReport(input: ReportInput): Promise<string> {
     "## Result",
     "",
     `- End reason: ${input.endReason}`,
-    ...(await incumbentLines(projectPath, events)),
+    ...(await incumbentLines(projectPath, input.endReason, events)),
     ...verifierVerdictLines(
       events,
       await readIncumbent(projectPath).then((r) =>
@@ -359,4 +385,36 @@ export async function writeReport(input: ReportInput): Promise<string> {
   const path = `${input.projectPath}/${REPORTS_DIR}/${input.runId}/report.md`;
   await Bun.write(path, await renderReport(input));
   return path;
+}
+
+/** The incumbent's lines in a report; a problem text is one line, so it cannot imitate all three */
+const INCUMBENT_LINES =
+  /^- Incumbent eval: (\S+)\n- Search score: .*\n- Holdout score: (.*)$/m;
+
+/**
+ * A report's text with the withheld holdout score and gap added from the
+ * runner's store, for the operator to read; any other report comes back
+ * unchanged. The result must never be written into the project.
+ */
+export async function addWithheldHoldout(
+  projectPath: string,
+  report: string,
+  env: Record<string, string | undefined> = process.env,
+): Promise<string> {
+  const match = INCUMBENT_LINES.exec(report);
+  if (!match || match[2] !== WITHHELD) return report;
+  const evalId = match[1] as string;
+  const recorded = await readHoldoutScore(projectPath, evalId, env).catch(
+    () => null,
+  );
+  const added = recorded
+    ? [
+        `- Withheld holdout score (not in report.md): ${recorded.score}`,
+        `- Withheld holdout gap (not in report.md): ${recorded.gap ?? "unavailable"}`,
+      ]
+    : [
+        `- Withheld holdout score: unavailable (the runner's store has no holdout score for ${evalId})`,
+      ];
+  const end = match.index + match[0].length;
+  return [report.slice(0, end), ...added].join("\n") + report.slice(end);
 }

@@ -35,7 +35,7 @@ import {
 } from "../ralph/jobs.ts";
 import { aggregateEvents, readLogFile } from "../ralph/log-parser.ts";
 import { readIncumbent } from "../ralph/promotion.ts";
-import { REPORTS_DIR } from "../ralph/report.ts";
+import { addWithheldHoldout, REPORTS_DIR } from "../ralph/report.ts";
 import { RalphRunner } from "../ralph/runner.ts";
 import type { RalphEvent } from "../ralph/templates.ts";
 import { isLegacyVerifierEvent } from "../ralph/verifier-records.ts";
@@ -670,8 +670,14 @@ export function readOutput(
   return readOutputTail(projectPath, limit, env);
 }
 
+/**
+ * The last run's report. The operator also gets the holdout score and gap that
+ * report.md withholds when the run did not complete; the run's own agent gets
+ * the file as stored. Best effort in host mode, like insideRunSession.
+ */
 export async function readReport(
   projectPath: string,
+  env: Env = process.env,
 ): Promise<OpResult<{ path: string; text: string }>> {
   const path = await latestReportPath(projectPath);
   if (!path) {
@@ -680,7 +686,11 @@ export async function readReport(
       error: "no report yet: the runner writes one when a run ends",
     };
   }
-  return { ok: true, path, text: await Bun.file(path).text() };
+  const stored = await Bun.file(path).text();
+  const text = insideRunSession(env)
+    ? stored
+    : await addWithheldHoldout(projectPath, stored, env);
+  return { ok: true, path, text };
 }
 
 export interface JobView {

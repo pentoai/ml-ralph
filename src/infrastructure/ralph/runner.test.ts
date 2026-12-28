@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { hashCandidate } from "./candidate-hash.ts";
 import { lockEvalContract, readEvalLock } from "./eval-lock.ts";
 import type { HoldoutResult } from "./holdout.ts";
+import { projectKey } from "./lock-store.ts";
 import type { PromotionDeps } from "./promotion.ts";
 import { baselineFile, evalsDir } from "./records.ts";
 import {
@@ -986,11 +987,19 @@ describe("RalphRunner completion gate", () => {
   });
 
   test("a rejected completion leaves no holdout score or gap in any project file", async () => {
-    // A distinctive score and gap that no other project file would contain
-    holdoutAnswer = async (id) => ({
-      ...holdoutOk(id, 0.80123, true),
-      holdoutGap: 0.10987,
-    });
+    // A distinctive score and gap that no other project file would contain, also in the store report.md reads
+    holdoutAnswer = async (id) => {
+      await Bun.write(
+        join(
+          process.env.XDG_CONFIG_HOME as string,
+          "ml-ralph/holdout",
+          await projectKey(dir),
+          `${id}.json`,
+        ),
+        JSON.stringify({ status: "ok", score: 0.80123, gap: 0.10987 }),
+      );
+      return { ...holdoutOk(id, 0.80123, true), holdoutGap: 0.10987 };
+    };
     const { runner } = await run([0.91]);
     expect(await logEvents("completion_rejected")).toHaveLength(1);
 
@@ -1001,7 +1010,10 @@ describe("RalphRunner completion gate", () => {
     const files = entries
       .filter((e) => e.isFile())
       .map((e) => join(e.parentPath, e.name));
-    expect(files.length).toBeGreaterThan(3);
+    const report = files.find((f) => f.endsWith("/report.md"));
+    expect(await readFile(report as string, "utf8")).toContain(
+      "Holdout score: withheld (run not complete)",
+    );
     for (const file of files) {
       const text = await readFile(file, "utf8");
       for (const secret of [

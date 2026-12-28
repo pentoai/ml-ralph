@@ -66,18 +66,20 @@ async function readRecord(file: string): Promise<HoldoutRecord | null> {
   }
 }
 
-/** The holdout score the runner recorded for an eval, or null when it was never scored (or the scoring failed) */
+/** The holdout score and gap the runner recorded for an eval, or null when it was never scored (or the scoring failed) */
 export async function readHoldoutScore(
   projectDir: string,
   evalId: string,
   env: Record<string, string | undefined> = process.env,
-): Promise<number | null> {
+): Promise<{ score: number; gap: number | null } | null> {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(evalId)) return null;
   const dir = await holdoutStateDir(projectDir, env);
   const record = await readRecord(join(dir, `${evalId}.json`));
-  return record?.status === "ok" && Number.isFinite(record.score)
-    ? (record.score as number)
-    : null;
+  if (record?.status !== "ok" || !Number.isFinite(record.score)) return null;
+  return {
+    score: record.score as number,
+    gap: Number.isFinite(record.gap) ? (record.gap as number) : null,
+  };
 }
 
 export interface HoldoutOptions {

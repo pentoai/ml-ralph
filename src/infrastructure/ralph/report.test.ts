@@ -1,10 +1,16 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { projectKey } from "./lock-store.ts";
 import { evalsDir, incumbentFile } from "./records.ts";
-import { auditClaims, buildClaims, parseLog, writeReport } from "./report.ts";
+import {
+  auditClaims,
+  buildClaims,
+  parseLog,
+  type ReportEndReason,
+  writeReport,
+} from "./report.ts";
 import { RalphRunner, type RunCompleteReason } from "./runner.ts";
 
 const evalEvent = (id: string, mean: number) => ({
@@ -232,38 +238,75 @@ describe("report.md at the end of a run", () => {
     );
   });
 
-  test("a run that scored the holdout but ended on a budget reports that score", async () => {
-    const xdg = await mkdtemp(join(tmpdir(), "ml-ralph-xdg-"));
-    const saved = process.env.XDG_CONFIG_HOME;
-    process.env.XDG_CONFIG_HOME = xdg;
-    try {
-      await incumbent();
-      const key = createHash("sha256")
-        .update(await realpath(dir))
-        .digest("hex")
-        .slice(0, 16);
-      await Bun.write(
-        join(xdg, "ml-ralph/holdout", key, "e1.json"),
-        JSON.stringify({
-          status: "ok",
-          score: 0.77,
-          gap: 0.08,
-          scored_at: "now",
-        }),
-      );
-      await writeReport({
-        projectPath: dir,
-        runId: "run-1",
-        endReason: "budget_exhausted",
-      });
-      expect(await Bun.file(reportPath("run-1")).text()).toContain(
-        "Holdout score: 0.77",
-      );
-    } finally {
-      if (saved === undefined) delete process.env.XDG_CONFIG_HOME;
-      else process.env.XDG_CONFIG_HOME = saved;
-      await rm(xdg, { recursive: true, force: true });
+  /** The runner's own holdout record for eval e1, outside the project */
+  const holdoutRecord = async (record: Record<string, unknown>) =>
+    Bun.write(
+      join(
+        process.env.XDG_CONFIG_HOME as string,
+        "ml-ralph/holdout",
+        await projectKey(dir),
+        "e1.json",
+      ),
+      JSON.stringify(record),
+    );
+  const scoredHoldout = { status: "ok", score: 0.77, gap: 0.0812 };
+  const reportFor = async (endReason: ReportEndReason) => {
+    await writeReport({ projectPath: dir, runId: "run-1", endReason });
+    return Bun.file(reportPath("run-1")).text();
+  };
+  const expectWithheld = (report: string) => {
+    expect(report).toContain("- Holdout score: withheld (run not complete)\n");
+    expect(report).not.toContain("0.77");
+    expect(report).not.toContain("0.0812");
+  };
+
+  test("a run that scored the holdout but ended on a budget withholds that score", async () => {
+    await incumbent();
+    await holdoutRecord(scoredHoldout);
+    expectWithheld(await reportFor("budget_exhausted"));
+  });
+
+  test("every other end reason but run_complete withholds it too", async () => {
+    await incumbent();
+    await holdoutRecord(scoredHoldout);
+    for (const reason of [
+      "max_iterations",
+      "idle",
+      "user_quit",
+      "error",
+      "contract_changed",
+      "eval_gate_failed",
+      "holdout_access",
+      "records_access",
+    ] as const) {
+      expectWithheld(await reportFor(reason));
     }
+  });
+
+  test("a run_complete line in the log does not unlock the score: the runner's end reason decides", async () => {
+    await incumbent();
+    await holdoutRecord(scoredHoldout);
+    await Bun.write(
+      logPath(),
+      toLog([
+        evalEvent("e1", 0.85),
+        { type: "run_complete", eval_id: "e1", holdout_score: 0.77 },
+      ]),
+    );
+    expectWithheld(await reportFor("max_iterations"));
+    // With no holdout record there is nothing to withhold, whatever the log says
+    await holdoutRecord({ status: "failed", reason: "timeout" });
+    const report = await reportFor("max_iterations");
+    expect(report).toContain("- Holdout score: not scored\n");
+    expect(report).not.toContain("0.77");
+  });
+
+  test("a completed run whose log line is gone shows the runner's own record", async () => {
+    await incumbent();
+    await holdoutRecord(scoredHoldout);
+    const report = await reportFor("run_complete");
+    expect(report).toContain("- Holdout score: 0.77\n");
+    expect(report).not.toContain("withheld");
   });
 
   test("a problem text with a fake Claims heading cannot hide a forged claim", async () => {

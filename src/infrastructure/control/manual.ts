@@ -158,6 +158,12 @@ commit, and one claim per runner eval. The best commit is tagged
 \`ralph/best\`. Summarise it for the user and state the end reason plainly: a
 run that hit a budget cap did not succeed.
 
+The file holds the holdout score only when the run completed. For any other end
+it says \`withheld (run not complete)\`, because the research agent can read the
+file after \`continue\`; **report** and \`ml-ralph://report\` add the withheld
+score and gap for you from the runner's store. Tell the user, but never write
+either number into the project or a hint: the agent would tune to the holdout.
+
 ## 5. Reproduce a score
 
 **reproduce** (\`<eval_id>\`, \`--json\`) re-scores one recorded eval:
